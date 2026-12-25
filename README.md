@@ -6,7 +6,7 @@ A communication assistant designed to help people understand ambiguous speech an
 
 [Hackbridge × neXus AI Hackathon 2027](https://nexushk.tech/university) · Track 04 · Voice & Multimodal
 
-> **项目状态**　已完成首版范围设计、模块分工与开源方案调研。以下为预期交互和技术计划，尚无可运行版本或实测结果。
+> **项目状态**　已完成首版范围设计、模块分工与开源方案调研，并提供一个**可在本地运行的交互样例**（见[运行样例](#运行样例)）。样例中的语音转写与语义分析暂为模拟实现，停顿检测为真实测量；尚无用户实测结果。
 
 ## 一句“我尽量”能写进会议纪要吗？
 
@@ -41,6 +41,60 @@ A communication assistant designed to help people understand ambiguous speech an
 | 表达自己 | 当不同理解会改变下一步行动时，提出一个澄清问题。允许自填、跳过和保留原文。 |
 | 个人与联系人记忆 | 两类档案分开检索。首版用模拟联系人验证授权、切换和撤回，当前明确表达优先于历史偏好。 |
 | 会话复盘 | 逐条查看本次交流，回听相关片段，检查哪些安排仍待确认。 |
+
+## 运行样例
+
+```bash
+pip install -r requirements.txt               # Python 3.6+
+python -m uvicorn backend.app:app --port 8000 # 在仓库根目录运行
+# 浏览器打开 http://localhost:8000 ，接口文档在 /docs
+python -m tests.smoke_test                    # 接口验收测试
+```
+
+每个页面都有「一键体验」按钮：小组讨论（“嗯……我尽量”）、服务台取件（“不是十五号，是五十号”）、导师反馈（“这一段也许可以再看看”）、写回复（“我尽量”“不用了”“不到，人多，你下来”）。
+
+| 样例中的部分 | 实现程度 |
+| --- | --- |
+| 录音、上传、字幕纠错、按片段回听 | 已实现。浏览器录音转为 16 kHz WAV 上传 |
+| 句内停顿与说话区间 | **真实测量**（能量阈值），无法测量时不显示 |
+| 语音转写 | 模拟：文字来自演示样例或用户校对。接入模型时替换 `transcriber._asr()` |
+| 理解 / 澄清 / 改写 | 规则模拟，覆盖上述场景。接入语言模型后替换 `analyzer.py` 内部实现，字段不变 |
+| 双档案记忆 | SQLite 实现。授权在服务端检查，撤回即清除；联系人为模拟数据 |
+| 失败处理 | 超时或出错时保留原文并提供重试，不把失败显示为“没有歧义” |
+
+### 目录与分工
+
+```
+frontend/                 网页（B）
+backend/app.py            接口、会话与发言编号（B）
+backend/ai/analyzer.py    理解、澄清、改写（A 调用，C 定规则与提示词）
+backend/memory/store.py   个人与联系人记忆（A）
+backend/speech/           解码、转写、停顿检测（D）
+tests/smoke_test.py       接口验收
+```
+
+### 接口
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /transcribe` | 表单 `audio`（WAV）、`session_id`、`hint`；返回 `turn_id`、`text`、`segments`、`pauses` |
+| `POST /analyze` | `{mode: "understand" \| "express", session_id, turn_id, contact_id, text, context_text}` |
+| `POST /rewrite` | `{session_id, turn_id, meaning, style}`；`meaning` 为 `null` 表示跳过并保留原文 |
+| `GET/POST /preferences`、`DELETE /preferences/{id}` | 查看、保存、删除记忆 |
+| `GET /contacts`、`POST /contacts/{id}/authorization` | 模拟联系人与授权开关 |
+| `GET /session/{id}` | 本次会话逐条复盘 |
+
+接收模式返回示例：
+
+```json
+{
+  "quote": "嗯……我尽量。",
+  "evidence": [{"turn_id": "t2", "type": "pause", "start_s": 0.4, "end_s": 1.1}],
+  "explicit": "对方表示愿意尝试",
+  "uncertain": "尚未明确承诺周五完成",
+  "follow_up": "那我先把周五记成目标日期，还是可以确认周五一定完成？"
+}
+```
 
 ## 技术方案
 

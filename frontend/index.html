@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Missing Context · 个性化多模态沟通助手</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo">🧩</span>
+    <div><strong>Missing Context</strong><small>听懂对方 · 说清自己 · 初赛样例</small></div>
+  </div>
+  <div class="ctx">
+    <label>正在和谁交流
+      <select id="contact"></select>
+    </label>
+    <label>我的表达风格
+      <select id="style">
+        <option value="direct">直接</option>
+        <option value="concise">简洁</option>
+        <option value="polite">委婉</option>
+      </select>
+    </label>
+  </div>
+</header>
+
+<ol class="steps" aria-label="使用步骤">
+  <li><b>👂 听一句</b><span>录音、上传或粘贴</span></li>
+  <li><b>🔍 看依据</b><span>原话 + 停顿可回听</span></li>
+  <li><b>💬 问清楚</b><span>给你一句追问</span></li>
+  <li><b>✍️ 写回复</b><span>先确认意思再改写</span></li>
+  <li><b>🧠 下次复用</b><span>记住经确认的用法</span></li>
+</ol>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="understand" aria-selected="true">👂 听懂对方</button>
+  <button role="tab" data-tab="express">✍️ 准备回复</button>
+  <button role="tab" data-tab="memory">🧠 记忆管理</button>
+  <button role="tab" data-tab="review">🕘 对话复盘</button>
+</nav>
+
+<main>
+  <!-- ============ 听懂对方 ============ -->
+  <section id="tab-understand" role="tabpanel">
+    <div class="card">
+      <h2>① 对方说了什么？</h2>
+      <div class="examples">
+        <span>一键体验：</span>
+        <button data-u="group">👥 小组讨论</button>
+        <button data-u="pickup">🏪 服务台取件</button>
+        <button data-u="mentor">🎓 导师反馈</button>
+        <button data-u="clear">✅ 一句明确的话</button>
+        <button data-u="english">🌐 英文：We can try.</button>
+      </div>
+      <label class="field">上一句（可选，帮助理解前后文）
+        <input id="u-context" placeholder="比如：周五下班前能把报告发给客户吗？">
+      </label>
+      <div class="rec-row">
+        <button id="rec-btn" class="rec" aria-describedby="rec-tip">🎙 按住说话</button>
+        <label class="upload">📁 上传音频<input type="file" id="upload" accept="audio/*" hidden></label>
+        <span id="rec-tip" class="muted">按住录一句，松开出字幕（键盘：回车开始/结束）</span>
+      </div>
+      <p id="rec-status" class="muted" aria-live="polite"></p>
+      <label class="field">字幕（认错了可以直接改）
+        <textarea id="u-text" rows="2" placeholder="也可以直接粘贴文字，比如：嗯……我尽量。"></textarea>
+      </label>
+      <div id="audio-box" hidden>
+        <div class="timeline" id="u-timeline" aria-label="录音时间线"></div>
+        <p class="muted small">灰色 = 说话，橙色 = 停顿（点击可回听）。<span id="u-notes"></span></p>
+      </div>
+      <div class="actions">
+        <button class="primary" id="u-analyze">🔍 帮我看看这句话</button>
+        <label class="muted small"><input type="checkbox" id="fail-toggle"> 演示：模拟服务失败</label>
+      </div>
+    </div>
+    <div id="u-result" aria-live="polite"></div>
+  </section>
+
+  <!-- ============ 准备回复 ============ -->
+  <section id="tab-express" role="tabpanel" hidden>
+    <div class="card">
+      <h2>✍️ 你想回复什么？</h2>
+      <div class="examples">
+        <span>一键体验：</span>
+        <button data-e="try">🙂 “我尽量”</button>
+        <button data-e="appt">📅 “不用了”</button>
+        <button data-e="rider">🛵 骑手：“不到，人多，你下来”</button>
+        <button data-e="whatever">🤷 “随便”</button>
+      </div>
+      <label class="field">对方上一句（可选）
+        <input id="e-context" placeholder="比如：需要帮您把预约改到下周吗？">
+      </label>
+      <label class="field">你的草稿或关键词
+        <textarea id="e-text" rows="2" placeholder="比如：不用了"></textarea>
+      </label>
+      <div class="actions"><button class="primary" id="e-check">🧐 检查会不会被误会</button></div>
+    </div>
+    <div id="e-result" aria-live="polite"></div>
+  </section>
+
+  <!-- ============ 记忆管理 ============ -->
+  <section id="tab-memory" role="tabpanel" hidden>
+    <div class="card">
+      <h2>🙋 我的档案 <small class="muted">只记录你自己的习惯</small></h2>
+      <ul id="self-prefs" class="prefs"></ul>
+      <form class="add-pref" data-subject="self">
+        <input name="phrase" placeholder="短语，如：我说“还行”" required>
+        <input name="meaning" placeholder="含义，如：其实是满意" required>
+        <button>＋ 保存</button>
+      </form>
+    </div>
+    <div id="contact-cards"></div>
+    <div class="card note">
+      <b>🔐 隐私规则</b>
+      <ul>
+        <li>本人档案和联系人档案<strong>分开存放、分开检索</strong>，Alex 的习惯不会用在 Bella 身上。</li>
+        <li>联系人档案必须<strong>经对方授权</strong>；撤回授权会立即删除全部记录。</li>
+        <li>陌生人只使用本次对话内容，不读取也不保存任何记忆。原始录音不会保存。</li>
+      </ul>
+      <button id="reset-demo" class="ghost">↺ 恢复演示初始数据</button>
+    </div>
+  </section>
+
+  <!-- ============ 对话复盘 ============ -->
+  <section id="tab-review" role="tabpanel" hidden>
+    <div class="card">
+      <h2>🕘 本次对话 <small class="muted">逐条回看，点 ▶ 重听原声</small></h2>
+      <ol id="review-list" class="review"></ol>
+    </div>
+  </section>
+</main>
+
+<footer>
+  样例说明：语音转写和 AI 分析是演示用的模拟/规则实现；录音的停顿和时间点是真实测量。
+  正式版由组员 D 接入语音模型、A 接入大模型，接口格式不变。
+</footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,396 @@
+/* Missing Context 前端（组员 B）。纯原生 JS，无需构建。 */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const state = {
+  sessionId: "s-" + Math.random().toString(36).slice(2, 8),
+  uTurn: null,          // 当前“听懂对方”的发言编号
+  eTurn: null,          // 当前“准备回复”的发言编号
+  hint: "",             // 演示样例的标准文字（模拟转写用）
+  audio: {},            // turn_id -> {url, duration, pauses, segments}
+  contacts: [],
+};
+
+/* ---------------- 通用工具 ---------------- */
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+async function api(path, { method = "GET", body, form, timeout = 8000 } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(path, {
+      method, signal: ctrl.signal,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || ("请求失败（" + res.status + "）"));
+    return data;
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("服务超时");
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+function speak(text) {
+  if (!("speechSynthesis" in window)) return toast("当前浏览器不支持朗读");
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = /[\u4e00-\u9fff]/.test(text) ? "zh-CN" : "en-US";
+  speechSynthesis.speak(u);
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast("已复制，可以自己粘贴发送"); }
+  catch { toast("复制失败，请手动选中文字复制"); }
+}
+
+const player = new Audio();
+function playRange(turnId, start, end) {
+  const a = state.audio[turnId];
+  if (!a) return toast("这句话没有录音");
+  const from = Math.max(0, start - 0.3), to = end + 0.3;
+  const go = () => { player.onloadedmetadata = null; player.currentTime = from; player.play(); };
+  if (player.src === a.url && player.readyState >= 1) go();
+  else { player.onloadedmetadata = go; player.src = a.url; }
+  clearTimeout(player._h);
+  player._h = setTimeout(() => player.pause(), (to - from) * 1000);
+}
+
+/* ---------------- 选项卡 ---------------- */
+$$(".tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+function showTab(name) {
+  $$(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
+  $$("main > section").forEach(s => s.hidden = s.id !== "tab-" + name);
+  if (name === "memory") loadMemory();
+  if (name === "review") loadReview();
+}
+
+/* ---------------- 联系人 ---------------- */
+async function loadContacts() {
+  const { items } = await api("/contacts");
+  state.contacts = items;
+  const sel = $("#contact"), cur = sel.value || "demo-alex";
+  sel.innerHTML = items.map(c =>
+    `<option value="${esc(c.contact_id)}">${esc(c.name)}（${c.authorized ? "已授权" : "未授权"}）</option>`).join("")
+    + `<option value="stranger">陌生人</option>`;
+  sel.value = cur;
+}
+const contactName = () => (state.contacts.find(c => c.contact_id === $("#contact").value) || {}).name || "陌生人";
+
+/* ---------------- 听懂对方：样例 ---------------- */
+const U_EXAMPLES = {
+  group:  { ctx: "周五下班前能把报告发给客户吗？", text: "嗯……我尽量。", contact: "demo-alex" },
+  english:{ ctx: "Can you guarantee Friday?", text: "We can try.", contact: "demo-alex" },
+  pickup: { ctx: "我来取 15 号的快递。", text: "不是十五号，是五十号。", contact: "stranger" },
+  mentor: { ctx: "这是我论文的第二章。", text: "这一段也许可以再看看。", contact: "demo-bella" },
+  clear:  { ctx: "明天的会几点开始？", text: "明天上午十点，在三楼会议室。", contact: "stranger" },
+};
+$$("[data-u]").forEach(b => b.addEventListener("click", () => {
+  const ex = U_EXAMPLES[b.dataset.u];
+  $("#u-context").value = ex.ctx; $("#u-text").value = ex.text; $("#contact").value = ex.contact;
+  state.hint = ex.text; state.uTurn = null;
+  $("#audio-box").hidden = true; $("#u-result").innerHTML = "";
+  $("#rec-status").textContent = "已填入样例。也可以按住🎙把这句话读一遍，体验真实的停顿检测。";
+}));
+$("#u-text").addEventListener("input", () => { if (!state.uTurn) state.hint = ""; });
+
+/* ---------------- 录音 / 上传 ---------------- */
+let recorder = null, chunks = [];
+async function startRec() {
+  if (recorder) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream); chunks = [];
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = () => { stream.getTracks().forEach(t => t.stop()); handleAudio(new Blob(chunks)); recorder = null; };
+    recorder.start();
+    $("#rec-btn").classList.add("on"); $("#rec-btn").textContent = "🔴 正在听…松开结束";
+  } catch (e) { toast("无法打开麦克风：" + e.message); }
+}
+function stopRec() {
+  if (!recorder || recorder.state !== "recording") return;
+  recorder.stop();
+  $("#rec-btn").classList.remove("on"); $("#rec-btn").textContent = "🎙 按住说话";
+}
+const rb = $("#rec-btn");
+rb.addEventListener("pointerdown", e => { e.preventDefault(); startRec(); });
+["pointerup", "pointerleave"].forEach(ev => rb.addEventListener(ev, stopRec));
+rb.addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); recorder ? stopRec() : startRec(); }
+});
+$("#upload").addEventListener("change", e => { if (e.target.files[0]) handleAudio(e.target.files[0]); e.target.value = ""; });
+
+async function toWav(blob) {   // 浏览器录音（webm）统一转成 16k 单声道 WAV 再上传
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+  ctx.close();
+  const len = buf.length, sr = buf.sampleRate, mono = new Float32Array(len);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / buf.numberOfChannels;
+  }
+  const target = 16000, ratio = sr / target, n = Math.floor(len / ratio), pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, mono[Math.floor(i * ratio)])); pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+  const ab = new ArrayBuffer(44 + n * 2), v = new DataView(ab);
+  const w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, target, true); v.setUint32(28, target * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  new Int16Array(ab, 44).set(pcm);
+  return { wav: new Blob([ab], { type: "audio/wav" }), duration: len / sr };
+}
+
+async function handleAudio(blob) {
+  const st = $("#rec-status");
+  st.innerHTML = '<span class="spinner"></span> 正在转写…';
+  try {
+    const { wav, duration } = await toWav(blob);
+    const form = new FormData();
+    form.append("audio", wav, "speech.wav");
+    form.append("session_id", state.sessionId);
+    form.append("hint", state.hint || $("#u-text").value.trim());
+    const r = await api("/transcribe", { method: "POST", form, timeout: 15000 });
+    state.uTurn = r.turn_id;
+    state.audio[r.turn_id] = { url: URL.createObjectURL(wav), duration, pauses: r.pauses, segments: r.segments };
+    if (r.silent) { st.textContent = "😶 " + r.notes.join(" ") + " 可以再录一次。"; return; }
+    if (r.text) $("#u-text").value = r.text;
+    else $("#u-text").placeholder = "（演示版没有语音识别）请在这里输入你刚才说的话";
+    st.textContent = `✅ 录到 ${duration.toFixed(1)} 秒，测到 ${r.pauses.length} 处停顿。字幕不对可以直接改。`;
+    renderTimeline(r.turn_id); $("#u-notes").textContent = " " + r.notes.join(" ");
+  } catch (e) {
+    st.textContent = "❌ 转写失败：" + e.message + "。你仍然可以直接输入文字。";
+  }
+}
+
+function renderTimeline(turnId) {
+  const a = state.audio[turnId], tl = $("#u-timeline"), D = a.duration || 1;
+  const pct = x => (x / D * 100).toFixed(2) + "%";
+  tl.innerHTML =
+    a.segments.map(s => `<button class="seg" style="left:${pct(s.start_s)};width:${pct(s.end_s - s.start_s)}"
+       title="${esc(s.text || "说话")}" aria-label="回听 ${s.start_s} 到 ${s.end_s} 秒"
+       data-s="${s.start_s}" data-e="${s.end_s}"></button>`).join("") +
+    a.pauses.map(p => `<button class="pause" style="left:${pct(p.start_s)};width:${pct(p.end_s - p.start_s)}"
+       title="停顿 ${(p.end_s - p.start_s).toFixed(1)} 秒" aria-label="回听停顿 ${p.start_s} 秒"
+       data-s="${p.start_s}" data-e="${p.end_s}"></button>`).join("");
+  $$("button", tl).forEach(b => b.addEventListener("click", () => playRange(turnId, +b.dataset.s, +b.dataset.e)));
+  $("#audio-box").hidden = false;
+}
+
+/* ---------------- 听懂对方：分析 ---------------- */
+$("#u-analyze").addEventListener("click", analyzeUnderstand);
+async function analyzeUnderstand() {
+  const text = $("#u-text").value.trim(), box = $("#u-result");
+  if (!text) return toast("先输入或录一句话");
+  box.innerHTML = '<div class="card"><span class="spinner"></span> 正在分析…</div>';
+  try {
+    const r = await api("/analyze", { method: "POST", body: {
+      mode: "understand", session_id: state.sessionId, turn_id: state.uTurn,
+      contact_id: $("#contact").value, text, context_text: $("#u-context").value,
+      simulate_failure: $("#fail-toggle").checked } });
+    state.uTurn = r.turn_id;
+    renderUnderstand(r);
+  } catch (e) {
+    box.innerHTML = `<div class="card"><div class="box err"><h3>⚠️ 分析失败：${esc(e.message)}</h3>
+      <p>这<strong>不代表</strong>这句话没有歧义。你的原话已保留，可以重试，或者自己判断后手动回复。</p>
+      <div class="btns"><button id="u-retry">🔁 重试</button></div></div></div>`;
+    $("#u-retry").onclick = analyzeUnderstand;
+  }
+}
+
+function renderUnderstand(r) {
+  const c = $("#contact").value, contact = state.contacts.find(x => x.contact_id === c);
+  const canRemember = contact && contact.authorized && r.ambiguous && !r.memory_used;
+  let html = `<div class="card"><h2>② 助手的解读</h2>
+    <div class="quote">“${esc(r.quote)}”</div>`;
+  if (r.highlight) html += `<p>最终结果：<span class="big">${esc(r.highlight)}</span></p>`;
+  html += `<div class="grid">
+      <div class="box ok"><h3>✅ 明确的</h3><p>${esc(r.explicit)}</p></div>
+      <div class="box ${r.uncertain ? "warn" : "ok"}"><h3>${r.uncertain ? "❓ 还不确定的" : "👍 没有待确认的"}</h3>
+        <p>${esc(r.uncertain || "可以放心按字面意思理解")}</p></div></div>`;
+  if (r.memory_note) html += `<div class="box mem"><h3>📒 记忆提示</h3><p>${esc(r.memory_note)}</p></div>`;
+  if (r.follow_up) html += `<div class="box ask"><h3>💬 可以这样问对方</h3>
+      <p class="ask-text">${esc(r.follow_up)}</p>
+      ${r.follow_up_en ? `<p class="muted">${esc(r.follow_up_en)}</p>` : ""}
+      <div class="btns">
+        <button data-act="to-reply">✍️ 带入回复框</button>
+        <button data-act="speak">🔊 朗读给对方听</button>
+        <button data-act="copy">📋 复制</button>
+        ${r.follow_up_en ? '<button data-act="copy-en">📋 复制英文</button>' : ""}
+      </div></div>`;
+  html += `<details><summary>为什么这样判断？（依据）</summary><p>${esc(r.why)}</p>
+      ${r.evidence.length ? "<p>声音证据：" + r.evidence.map(ev =>
+        `<button class="chip" data-s="${ev.start_s}" data-e="${ev.end_s}" data-t="${esc(ev.turn_id)}">▶ ${ev.start_s}–${ev.end_s} 秒 · ${esc(ev.label)}</button>`).join("") + "</p>"
+        : '<p class="muted">本句没有录音，只根据文字和前后文判断（纯文字也能用）。</p>'}
+    </details>`;
+  if (canRemember) html += `<p class="small muted" style="margin-top:.8em">
+      ${esc(contact.name)} 当面确认过这句话的意思？<button data-act="remember">📒 记到 ${esc(contact.name)} 的档案</button></p>`;
+  html += "</div>";
+  const box = $("#u-result"); box.innerHTML = html;
+
+  const q = r.follow_up;
+  box.onclick = async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.s) return playRange(b.dataset.t, +b.dataset.s, +b.dataset.e);
+    const act = b.dataset.act;
+    if (act === "to-reply") { $("#e-text").value = q; $("#e-context").value = r.quote; showTab("express"); toast("已带入回复框"); }
+    if (act === "speak") speak(q);
+    if (act === "copy") copy(q);
+    if (act === "copy-en") copy(r.follow_up_en);
+    if (act === "remember") {
+      const meaning = prompt(`${contact.name} 说“${r.quote}”的意思是？（只保存对方确认过的用法）`);
+      if (!meaning) return;
+      await api("/preferences", { method: "POST", body: { subject: c, phrase: r.quote.replace(/[。.!！]+$/, ""), meaning, scene: "日常" } });
+      toast("已保存，下次和 " + contact.name + " 交流时会提示");
+    }
+  };
+}
+
+/* ---------------- 准备回复 ---------------- */
+const E_EXAMPLES = {
+  try:      { ctx: "周五下班前能把报告发给客户吗？", text: "我尽量。" },
+  appt:     { ctx: "需要帮您把预约改到下周吗？", text: "不用了。" },
+  rider:    { ctx: "", text: "不到，人多，你下来" },
+  whatever: { ctx: "周末想去哪里吃饭？", text: "随便" },
+};
+$$("[data-e]").forEach(b => b.addEventListener("click", () => {
+  const ex = E_EXAMPLES[b.dataset.e];
+  $("#e-context").value = ex.ctx; $("#e-text").value = ex.text; $("#e-result").innerHTML = "";
+}));
+$("#e-check").addEventListener("click", checkExpress);
+
+async function checkExpress() {
+  const text = $("#e-text").value.trim(), box = $("#e-result");
+  if (!text) return toast("先写一句草稿");
+  box.innerHTML = '<div class="card"><span class="spinner"></span> 正在检查…</div>';
+  try {
+    const r = await api("/analyze", { method: "POST", body: {
+      mode: "express", session_id: state.sessionId, contact_id: $("#contact").value,
+      text, context_text: $("#e-context").value, simulate_failure: $("#fail-toggle").checked } });
+    state.eTurn = r.turn_id;
+    if (!r.needs_clarification) return renderDraft(text, text, "👍 " + r.why);
+    box.innerHTML = `<div class="card"><h2>🤔 先确认一下你的意思</h2>
+      <div class="quote">“${esc(r.quote)}”</div>
+      <p class="ask-text">${esc(r.question)}</p>
+      <div class="options">${r.options.map(o => `<button data-m="${esc(o)}">${esc(o)}</button>`).join("")}</div>
+      <div class="self-fill"><input id="e-own" placeholder="都不是？自己说说你想表达什么"><button id="e-own-btn">✏️ 用我的说法</button></div>
+      <p><button class="ghost" id="e-skip">⏭ 跳过，保留原文</button></p>
+      <p class="small muted">${esc(r.why)}</p></div>`;
+    $$("[data-m]", box).forEach(b => b.onclick = () => doRewrite(b.dataset.m));
+    $("#e-own-btn").onclick = () => { const v = $("#e-own").value.trim(); v ? doRewrite(v) : toast("先写下你的意思"); };
+    $("#e-skip").onclick = () => doRewrite(null);
+  } catch (e) {
+    box.innerHTML = `<div class="card"><div class="box err"><h3>⚠️ 检查失败：${esc(e.message)}</h3>
+      <p>这<strong>不代表</strong>草稿没有问题。原文已保留，你可以重试或直接复制。</p>
+      <div class="btns"><button id="e-retry">🔁 重试</button><button id="e-copy-raw">📋 复制原文</button></div></div></div>`;
+    $("#e-retry").onclick = checkExpress; $("#e-copy-raw").onclick = () => copy(text);
+  }
+}
+
+async function doRewrite(meaning) {
+  try {
+    const r = await api("/rewrite", { method: "POST", body: {
+      session_id: state.sessionId, turn_id: state.eTurn, meaning, style: $("#style").value } });
+    renderDraft(r.original, r.suggested_text, meaning ? `已按「${meaning}」改写（风格：${$("#style").selectedOptions[0].text}）` : "已跳过，保留原文");
+  } catch (e) { toast("改写失败：" + e.message + "，原文已保留"); }
+}
+
+function renderDraft(orig, suggested, note) {
+  $("#e-result").innerHTML = `<div class="card"><h2>📝 可以发送的版本</h2>
+    <p class="small muted">${esc(note)}</p>
+    <div class="compare">
+      <div><h3>你的原文</h3><div class="orig">${esc(orig)}</div></div>
+      <div><h3>建议版本（可以再改）</h3><textarea id="e-final" rows="3">${esc(suggested)}</textarea></div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="e-copy">📋 复制</button>
+      <button id="e-speak">🔊 朗读给对方听</button>
+      <span class="small muted">助手不会替你发送，复制后由你自己发。</span>
+    </div></div>`;
+  $("#e-copy").onclick = () => copy($("#e-final").value);
+  $("#e-speak").onclick = () => speak($("#e-final").value);
+}
+$("#style").addEventListener("change", () => toast("表达风格已切换，重新选择意思即可看到不同写法"));
+
+/* ---------------- 记忆管理 ---------------- */
+function prefItems(items) {
+  if (!items.length) return '<li class="muted">还没有记录</li>';
+  return items.map(p => `<li><div><b>${esc(p.phrase)}</b> → ${esc(p.meaning)}
+      <div class="src">场景：${esc(p.scene)} · 来源：${esc(p.source)}</div></div>
+      <button data-del="${p.id}" aria-label="删除">🗑 删除</button></li>`).join("");
+}
+
+async function loadMemory() {
+  await loadContacts();
+  const self = await api("/preferences?subject=self");
+  $("#self-prefs").innerHTML = prefItems(self.items);
+  const cards = [];
+  for (const c of state.contacts) {
+    let body;
+    if (c.authorized) {
+      const r = await api("/preferences?subject=" + encodeURIComponent(c.contact_id));
+      body = `<ul class="prefs">${prefItems(r.items)}</ul>
+        <form class="add-pref" data-subject="${esc(c.contact_id)}">
+          <input name="phrase" placeholder="${esc(c.name)} 常说的话" required>
+          <input name="meaning" placeholder="对方确认过的意思" required><button>＋ 保存</button></form>`;
+    } else {
+      body = `<div class="locked">🔒 ${esc(c.name)} 还没有授权。助手只使用本次对话内容，不读取、也不保存任何关于 ${esc(c.name)} 的习惯。</div>`;
+    }
+    cards.push(`<div class="card"><div class="contact-head">
+        <h2>👤 ${esc(c.name)} 的档案 <small class="muted">${esc(c.note)}</small></h2>
+        <label class="switch"><input type="checkbox" data-auth="${esc(c.contact_id)}" ${c.authorized ? "checked" : ""}>
+          <span class="badge ${c.authorized ? "on" : "off"}">${c.authorized ? "已授权" : "未授权"}</span></label>
+      </div>${body}</div>`);
+  }
+  $("#contact-cards").innerHTML = cards.join("");
+}
+
+$("#tab-memory").addEventListener("click", async e => {
+  const del = e.target.closest("[data-del]");
+  if (del) { await api("/preferences/" + del.dataset.del, { method: "DELETE" }); toast("已删除"); loadMemory(); }
+});
+$("#tab-memory").addEventListener("change", async e => {
+  const id = e.target.dataset.auth; if (!id) return;
+  const on = e.target.checked, name = state.contacts.find(c => c.contact_id === id).name;
+  if (!on && !confirm(`撤回授权会立即删除 ${name} 的全部记录，确定吗？`)) { e.target.checked = true; return; }
+  const r = await api(`/contacts/${encodeURIComponent(id)}/authorization`, { method: "POST", body: { authorized: on } });
+  toast(on ? `${name} 已授权（模拟）` : `已撤回授权，删除了 ${r.removed} 条记录`);
+  loadMemory();
+});
+$("#tab-memory").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, body = { subject: f.dataset.subject, phrase: f.phrase.value, meaning: f.meaning.value };
+  try { await api("/preferences", { method: "POST", body }); toast("已保存"); loadMemory(); }
+  catch (err) { toast(err.message); }
+});
+$("#reset-demo").addEventListener("click", async () => {
+  if (!confirm("恢复演示初始数据？当前对话和记忆都会重置。")) return;
+  await api("/demo/reset", { method: "POST" });
+  state.audio = {}; state.uTurn = state.eTurn = null;
+  toast("已恢复"); loadMemory();
+});
+
+/* ---------------- 对话复盘 ---------------- */
+async function loadReview() {
+  const { turns } = await api("/session/" + state.sessionId);
+  const list = $("#review-list");
+  if (!turns.length) { list.innerHTML = '<li class="muted">还没有对话。去“听懂对方”或“准备回复”试一句吧。</li>'; return; }
+  list.innerHTML = turns.map(t => {
+    const a = t.analysis || {};
+    let sum = "";
+    if (t.mode === "understand" && t.analysis) sum = a.uncertain ? "❓ 待确认：" + a.uncertain + (a.follow_up ? " → 可追问：" + a.follow_up : "") : "✅ 意思明确";
+    if (t.mode === "express" && t.analysis) sum = t.final_text ? "📝 最终版本：" + t.final_text : (a.needs_clarification ? "🤔 待你确认意思" : "👍 保留原文");
+    if (t.mode === "context") sum = "（前文）";
+    const audio = state.audio[t.turn_id];
+    return `<li><span class="who">${esc(t.speaker)}</span>${esc(t.text)}
+      ${audio ? `<button data-t="${esc(t.turn_id)}" data-d="${audio.duration}">▶ 重听</button>` : ""}
+      <span class="sum">${esc(sum)}</span></li>`;
+  }).join("");
+  $$("[data-t]", list).forEach(b => b.onclick = () => playRange(b.dataset.t, 0.3, +b.dataset.d));
+}
+
+/* ---------------- 启动 ---------------- */
+loadContacts().catch(() => toast("连不上后端，请确认已启动 uvicorn"));
