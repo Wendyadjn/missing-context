@@ -2,11 +2,14 @@
 
 A communication assistant designed to help people understand ambiguous speech and express what they mean. The first prototype focuses on Mandarin speech and Simplified Chinese text.
 
-**Missing Context 是一款面向日常交流的双向沟通助手。** 听到一句拿不准的话，可以回听原声、查看上下文，找到值得追问的地方。准备回复时，可以先确认自己想表达的意思，再决定怎么说。
-
 [Hackbridge × neXus AI Hackathon 2027](https://nexushk.tech/university) · Track 04 · Voice & Multimodal
 
-> **项目状态**　已完成首版范围设计、模块分工与开源方案调研，并提供一个**可在本地运行的交互样例**（见[运行样例](#运行样例)）。样例中的语音转写与语义分析暂为模拟实现，停顿检测为真实测量；尚无用户实测结果。
+## 项目说明
+
+- **解决什么问题**　口语中的委婉表达和省略容易引起误解。例如“我尽量”表示愿意尝试，但可能被写成已经确认的交付承诺。项目面向非母语者、听障人士及其他有沟通辅助需求的用户。
+- **怎么做**　用户可以回听原声、校对字幕并查看对话前文。遇到可能影响下一步行动的歧义时，助手给出可供选择的澄清问题，并让用户在复制前确认或编辑回复。
+- **用了哪些技术**　网页录音与回放通过浏览器实现，FastAPI 处理请求，SQLite 保存经确认的本人和模拟联系人偏好，音频能量用于测量句内停顿。
+- **做到哪一步**　[交互原型可在本地运行](#运行样例)，已接通录音上传、字幕校对、停顿检测和记忆管理。目前语音转写和语义分析仍用模拟实现。下一步接入真实普通话转写和语言模型，再用新对话验证澄清效果。
 
 ## 一句“我尽量”能写进会议纪要吗？
 
