@@ -1,4 +1,4 @@
-"""Drop-in speech middleware. Callable provider: canonical WAV bytes -> timed segments."""
+"""Speech-only adapter for B's transcribe(data, hint). Times are seconds from WAV start."""
 import io
 from .decoder import decode
 from .acoustics import enrich
@@ -8,7 +8,7 @@ import math
 import time
 from array import array
 from sys import byteorder
-from .local_asr import windows, vosk_cn, whisper_cn, sense_cn
+from .local_asr import MODEL, windows, vosk_cn, whisper_cn, sense_cn
 
 
 def measure(raw, r):
@@ -59,75 +59,110 @@ def measure(raw, r):
 
 
 def transcribe(data, hint='', *, provider=None, engine=None):
-    started=time.perf_counter()
-    r=_run(data,hint,provider=provider,engine=engine)
-    r['elapsed_ms']=round((time.perf_counter()-started)*1000)
+    """Only explicit demo mode may copy a hint. ASR never uses the previous draft."""
+    started = time.perf_counter()
+    mode = 'custom' if provider is not None else (engine or os.getenv('MC_SPEECH', 'demo'))
+    r = dict(text='', segments=[], pauses=[], duration_s=None, silent=False,
+             engine=mode, vad_engine=None, acoustic_features=None, notes=[],
+             status='invalid', pause_available=False, speech_regions=[],
+             quality_flags=[], alignment='none', elapsed_ms=0)
+    try:
+        raw = decode(data)
+    except Exception as exc:
+        missing = isinstance(exc, ImportError)
+        r['quality_flags'].append('DECODER_MISSING' if missing else 'DECODE_FAILED')
+        r['notes'].append('缺少解码依赖 PyAV。' if missing else '无法解码，请使用 0.25–30 秒的短录音。')
+        # B uses this legacy flag as the playback gate, not a physical silence label.
+        r['silent'] = True
+    else:
+        _process(raw, hint, provider, r)
+    r['elapsed_ms'] = round((time.perf_counter() - started) * 1000)
     return r
 
 
-def _run(data, hint='', *, provider=None, engine=None):
-    mode = 'custom' if provider else (engine or os.getenv('MC_SPEECH','demo'))
-    result = dict(text='', segments=[], pauses=[], duration_s=None, silent=False,
-                  engine=mode, vad_engine=None, acoustic_features=None, notes=[], status='invalid', pause_available=False,
-                  speech_regions=[], quality_flags=[], alignment='none', elapsed_ms=0)
-    try:
-        raw=decode(data)
-        n=len(raw)//2
-    except Exception as exc:
-        result['quality_flags'].append('DECODER_MISSING' if isinstance(exc,ImportError) else 'DECODE_FAILED')
-        result['notes'].append('无法读取：请用 0.25–30 秒的短音频并检查解码依赖。')
-        return result
-    result['duration_s'] = round(n/16000, 4)
-    measure(raw,result)
-    if result['silent']:
-        return result
-    result['speech_regions'] = [dict(start_s=q['start_s'],end_s=q['end_s']) for q in result['segments']]
-    result['vad_engine']='energy'
-    if (mode in ('sensevoice','whisper') or os.getenv('MC_VAD')=='silero') and not enrich(raw,result):
-        return result
+def _process(raw, hint, provider, r):
+    mode = r['engine']
+    duration = len(raw) / 32000
+    r['duration_s'] = round(duration, 4)
+    measure(raw, r)
+    if r['silent']:
+        return
+    r['speech_regions'] = [dict(start_s=q['start_s'], end_s=q['end_s']) for q in r['segments']]
+    r['vad_engine'] = 'energy'
+    if mode in ('sensevoice', 'whisper') or os.getenv('MC_VAD') == 'silero':
+        if not enrich(raw, r):
+            return
+    if not r['pause_available']:
+        r['notes'].append('停顿不可测，不代表没有停顿。')
     if mode == 'demo':
-        result.update(status='demo',text=hint.strip())
-        result['notes'].append('演示字幕来自样例或手输；低能量区间来自录音。')
+        r.update(status='demo', text=(hint or '').strip())
+        r['notes'].append('演示模式：文字来自样例或手填，并非自动识别。')
     else:
-        buf=io.BytesIO()
-        with wave.open(buf,'wb') as output:
-            output.setparams((1,2,16000,0,'NONE',''))
-            output.writeframes(raw)
-        result['status']='asr_failed'
-        try:
-            fn = provider or {'windows':windows,'vosk':vosk_cn,'whisper':whisper_cn,'sensevoice':sense_cn}[mode]
-            raw_result = fn(buf.getvalue())
-            if isinstance(raw_result, dict):
-                parts = raw_result.get('segments') or []
-                text = raw_result.get('text', '').strip()
-                unit = raw_result.get('alignment', 'segment')
-            else:
-                parts = list(raw_result)
-                text = ''.join(p['text'] for p in parts).strip()
-                unit = 'phrase' if mode=='windows' else 'segment'
-            if not text:
-                result['notes'].append('未识别到文字，请回听或手填。')
-            else:
-                result.update(text=text, status='ok')
-                if unit=='none':
-                    result['notes'].append('当前引擎只返回整句；可回听人声区间，不提供逐字对齐。')
-                elif valid_times(parts, text, n/16000) and unit in ('phrase','word','segment'):
-                    result.update(segments=parts, alignment=unit)
-                else:
-                    result['notes'].append('识别时间戳缺失或不可靠，仅显示可测量的声音区间。')
-        except Exception as exc:
-            result['notes'].append('转写失败（%s），请检查本机引擎或手动填写。'%type(exc).__name__)
-    return result
+        _recognize(raw, provider, duration, r)
+    # B already displays notes. No new UI, endpoint, or reasoning hook required.
+    f = r.get('acoustic_features') or {}
+    pitch = (f.get('f0_hz') or {}).get('median')
+    level = f.get('intensity_median_db')
+    if pitch is not None:
+        r['notes'].append(f'基频中位数 {pitch} Hz。')
+    if level is not None:
+        r['notes'].append(f'录音强度中位数 {level} dB（未校准）。')
+
+
+def _recognize(raw, provider, duration, r):
+    mode = r['engine']
+    r['status'] = 'asr_failed'
+    engines = {'windows': windows, 'vosk': vosk_cn, 'whisper': whisper_cn, 'sensevoice': sense_cn}
+    fn = provider if provider is not None else engines.get(mode)
+    if fn is None:
+        return _fail(r, 'UNKNOWN_ENGINE', '转写引擎配置有误。')
+    if mode == 'vosk' and not (MODEL / 'am' / 'final.mdl').is_file():
+        return _fail(r, 'MODEL_MISSING', '未找到 Vosk 中文模型，请检查 models 目录。')
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as out:
+        out.setparams((1, 2, 16000, 0, 'NONE', ''))
+        out.writeframes(raw)
+    try:
+        res = fn(buf.getvalue())
+        if isinstance(res, dict):
+            text = res.get('text', '').strip()
+            parts = res.get('segments') or []
+            unit = res.get('alignment', 'segment')
+        else:
+            parts = list(res)
+            text = ''.join(p['text'] for p in parts).strip()
+            unit = 'phrase' if mode == 'windows' else 'segment'
+    except ImportError:
+        return _fail(r, 'DEPENDENCY_MISSING', '缺少所选引擎的依赖。')
+    except FileNotFoundError:
+        return _fail(r, 'MODEL_MISSING', '缺少模型文件或识别程序。')
+    except Exception:
+        return _fail(r, 'ASR_ERROR', '本机转写失败。')
+    if not text:
+        return _fail(r, 'EMPTY_TRANSCRIPT', '未识别到文字。')
+    r.update(text=text, status='ok')
+    if unit in ('word','phrase','segment') and valid_times(parts, text, duration):
+        r.update(alignment=unit, segments=[dict(text=p['text'], start_s=p['start_s'],
+                                              end_s=p['end_s']) for p in parts])
+    else:
+        r['quality_flags'].append('UNALIGNED')
+        r['notes'].append('无可靠文字对齐，时间轴仅供回听声音区间。')
+
+
+def _fail(r, code, message):
+    r['quality_flags'].append(code)
+    r['notes'].insert(0, message + '未生成新字幕；请先核对或替换输入框中的原稿。')
 
 
 def valid_times(parts, text, duration):
-    try:
-        prev = 0
-        for part in parts:
-            a,b = part['start_s'], part['end_s']
-            if not prev <= a < b <= duration or not isinstance(part['text'],str):
-                return False
-            prev = b
-        return ''.join(''.join(q['text'] for q in parts).split()) == ''.join(text.split())
-    except (KeyError, TypeError, ValueError):
+    if not isinstance(parts, (list, tuple)) or not parts:
         return False
+    prev = 0
+    for part in parts:
+        if not isinstance(part, dict) or not isinstance(part.get('text'), str):
+            return False
+        a, b = part.get('start_s'), part.get('end_s')
+        if any(type(v) not in (int, float) for v in (a,b)) or not prev <= a < b <= duration:
+            return False
+        prev = b
+    return ''.join(''.join(q['text'] for q in parts).split()) == ''.join(text.split())
