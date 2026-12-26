@@ -1,10 +1,7 @@
-"""理解 / 澄清 / 改写（组员 A + C 的模块）——样例版。
-
-样例用规则模拟大模型，保证没有 API Key 也能完整演示。
-真实版本中：A 在这里拼接上下文并调用模型，C 的提示词放在 backend/prompts/，
-但输入输出字段保持与本文件一致，前端（B）无需修改。
-"""
+"""理解、澄清、改写。规则与模型共用本地声音证据和记忆提示。"""
 import re
+
+from backend.ai import llm
 
 DATE_RE = re.compile(r"(周[一二三四五六日天]|星期[一二三四五六日天]|明天|后天|今天|下周|月底|\d+\s*号|"
                      r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow)", re.I)
@@ -37,8 +34,15 @@ def understand(text, context, pauses, turn_id, memory, contact_name=None):
     res = {"quote": t, "ambiguous": False, "explicit": "", "uncertain": "", "follow_up": "",
            "follow_up_en": "", "highlight": "", "why": "", "kind": "clear",
            "evidence": _evidence(turn_id, pauses), "memory_note": "", "memory_used": False}
-    date = _context_date(context)
+    if llm.enabled():
+        res.update(llm.understand(t, context))
+    else:
+        _apply_rules(res, t, context)
+    return _with_local_evidence(res, t, memory, contact_name)
 
+
+def _apply_rules(res, t, context):
+    date = _context_date(context)
     m = (re.search(r"不是(.+?)[，,、\s]*(?:而是|是)(.+?)[。！!.\s]*$", t)
          or re.search(r"\bnot\s+(.+?),\s*(?:it'?s|but)\s+(.+?)[.!\s]*$", t, re.I))
     if m:
@@ -73,13 +77,16 @@ def understand(text, context, pauses, turn_id, memory, contact_name=None):
         res.update(explicit="意思比较明确，不需要追问",
                    why="没有发现承诺不清、委婉要求或数字更正等常见误解点。")
 
+
+
+def _with_local_evidence(res, t, memory, contact_name):
     if res["evidence"]:
         res["why"] += " 录音里测到 %d 处句内停顿（可点击回听）。停顿只是可观察的线索，不能单独说明对方的情绪或意图。" \
                       % len(res["evidence"])
 
     if memory:
         who = contact_name or "该联系人"
-        if COMMIT_RE.search(t):
+        if COMMIT_RE.search(t) or (llm.enabled() and not res["ambiguous"]):
             res["memory_note"] = "这句话本身说得很明确，当前表述优先于 %s 的历史习惯，本次没有使用记忆。" % who
         else:
             p = memory[0]
@@ -106,6 +113,8 @@ EXPRESS_RULES = [
 
 def express(text, context):
     t = text.strip()
+    if llm.enabled():
+        return llm.express(t, context)
     for pattern, spec in EXPRESS_RULES:
         if re.search(pattern, t, re.I):
             if spec is None:
@@ -145,6 +154,8 @@ STYLE_INDEX = {"direct": 0, "concise": 1, "polite": 2}
 
 
 def rewrite(original, meaning, style, context=None):
+    if llm.enabled():
+        return llm.rewrite(original, meaning, style, context or [])
     i = STYLE_INDEX.get(style, 0)
     if meaning in TEMPLATES:
         date = _context_date(context or [])

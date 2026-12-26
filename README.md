@@ -9,7 +9,7 @@ A communication assistant designed to help people understand ambiguous speech an
 - **解决什么问题**　口语中的委婉表达和省略容易引起误解。例如“我尽量”表示愿意尝试，但可能被写成已经确认的交付承诺。项目面向非母语者、听障人士及其他有沟通辅助需求的用户。
 - **怎么做**　用户可以回听原声、校对字幕并查看对话前文。遇到可能影响下一步行动的歧义时，助手给出可供选择的澄清问题，并让用户在复制前确认或编辑回复。
 - **用了哪些技术**　网页录音与回放通过浏览器实现，FastAPI 处理请求，SQLite 保存经确认的本人和模拟联系人偏好，音频能量用于测量句内停顿。
-- **做到哪一步**　[交互原型可在本地运行](#运行样例)，已接通录音上传、字幕校对、停顿检测和记忆管理。目前语音转写和语义分析仍用模拟实现。下一步接入真实普通话转写和语言模型，再用新对话验证澄清效果。
+- **做到哪一步**　[交互原型可在本地运行](#运行样例)，已接通录音上传、字幕校对、停顿检测和记忆管理。语音转写仍为模拟。语义分析支持本地规则和可配置的语言模型接口，已用模拟响应测试，尚未验证 OpenDev 实际调用。
 
 ## 一句“我尽量”能写进会议纪要吗？
 
@@ -48,7 +48,7 @@ A communication assistant designed to help people understand ambiguous speech an
 ## 运行样例
 
 ```bash
-pip install -r requirements.txt               # Python 3.6+
+pip install -r requirements.txt               # 建议 Python 3.12
 python -m uvicorn backend.app:app --port 8000 # 在仓库根目录运行
 # 浏览器打开 http://localhost:8000 ，接口文档在 /docs
 python -m tests.smoke_test                    # 接口验收测试
@@ -61,9 +61,25 @@ python -m tests.smoke_test                    # 接口验收测试
 | 录音、上传、字幕纠错、按片段回听 | 已实现。浏览器录音转为 16 kHz WAV 上传 |
 | 句内停顿与说话区间 | **真实测量**（能量阈值），无法测量时不显示 |
 | 语音转写 | 模拟：文字来自演示样例或用户校对。接入模型时替换 `transcriber._asr()` |
-| 理解 / 澄清 / 改写 | 规则模拟，覆盖上述场景。接入语言模型后替换 `analyzer.py` 内部实现，字段不变 |
+| 理解 / 澄清 / 改写 | 默认本地规则，可选语言模型，前端接口不变 |
 | 双档案记忆 | SQLite 实现。授权在服务端检查，撤回即清除；联系人为模拟数据 |
 | 失败处理 | 超时或出错时保留原文并提供重试，不把失败显示为“没有歧义” |
+
+### 可选语言模型
+
+在仓库根目录将 `.env.example` 复制为 `.env`（已有则直接编辑）。三个值留空使用本地规则。接入兼容 Chat Completions 的服务时填写以下三项并重启后端。
+
+- `MC_LLM_BASE_URL` 填 HTTPS 接口根地址，保留服务商指定的版本路径。程序会追加 `/chat/completions`。
+- `MC_LLM_MODEL` 填账号实际可用的模型 ID。
+- `MC_LLM_API_KEY` 填个人密钥，仅保存在本地。
+
+模型接收当前文字和本会话同一联系人最近三条前文，改写时另发用户选择的意思和风格。未选联系人时共用同一组匿名上下文。原始录音、停顿和联系人偏好留在本地。跳过改写不会请求模型。配置不全、请求失败或输出校验失败时接口返回 503。
+
+`python -m tests.smoke_test` 验证本地规则，`python -m unittest tests.test_llm` 用模拟响应验证模型接口。两者均不消耗额度。
+
+配置完成后运行 `python -m tests.live_eval`，默认发送 17 次真实请求。用 `--batch original` 单跑原始 8 条对话和 1 条改写，或用 `--batch additional` 单跑后续 8 条对话。两批都是回归样例。
+
+每条显示预期、实际追问和供人工核对的输出。批次小结分别统计漏问、多问、接口失败（含输出校验失败）和分类偏差。单条失败后继续跑剩余样例。有自动判分偏差时退出码为 1，配置不完整时为 2。追问是否问到重点、改写是否保留原意需要人工核对。
 
 ### 目录与分工
 
@@ -71,6 +87,8 @@ python -m tests.smoke_test                    # 接口验收测试
 frontend/                 网页（B）
 backend/app.py            接口、会话与发言编号（B）
 backend/ai/analyzer.py    理解、澄清、改写（A 调用，C 定规则与提示词）
+backend/ai/llm.py         模型请求与输出校验（A）
+backend/prompts/tasks.py  三类任务的初版提示词（供 C 迭代）
 backend/memory/store.py   个人与联系人记忆（A）
 backend/speech/           解码、转写、停顿检测（D）
 tests/smoke_test.py       接口验收
