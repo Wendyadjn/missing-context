@@ -9,10 +9,11 @@ from collections import OrderedDict
 from typing import List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend.ai import analyzer
+from backend.ai import analyzer, llm
 from backend.memory import store
 from backend.speech import transcriber
 
@@ -22,6 +23,19 @@ store.init_db()
 
 # 会话只放在内存里：首版不持久化原始音视频，重启即清空
 SESSIONS = {}
+
+
+@app.exception_handler(llm.ModelError)
+async def model_error(request, exc):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+def recent_context(session, turn):
+    turns = list(session["turns"].values())
+    previous = turns[:turns.index(turn)]
+    return [t["text"] for t in previous
+            if t.get("contact_id") == turn.get("contact_id")
+            and (t["analysis"] is not None or t["mode"] == "context")][-3:]
 
 
 def get_session(session_id):
@@ -100,24 +114,24 @@ def analyze(req: AnalyzeReq):
     if req.mode not in ("understand", "express"):
         raise HTTPException(400, "mode 只能是 understand 或 express")
     contact = check_contact(req.contact_id)
+    contact_id = contact["contact_id"] if contact else None
     session = get_session(req.session_id)
 
     turn = session["turns"].get(req.turn_id) if req.turn_id else None
     if req.context_text and req.context_text.strip():
-        prev = [t for t in session["turns"].values() if t is not turn]
+        prev = [t for t in session["turns"].values() if t is not turn and t.get("contact_id") == contact_id]
         if not prev or prev[-1]["text"] != req.context_text.strip():
             ctx_turn = new_turn(session, "我" if req.mode == "understand" else "对方", "context",
                                 req.context_text.strip())
+            ctx_turn["contact_id"] = contact_id
             if turn:  # 让上下文排在当前发言之前
                 session["turns"].move_to_end(turn["turn_id"])
     if turn is None:
         turn = new_turn(session, "对方" if req.mode == "understand" else "我", req.mode)
     turn["text"] = text          # 用户校对过的字幕/草稿
-    turn["mode"] = req.mode
+    turn.update(mode=req.mode, contact_id=contact_id, analysis=None, final_text=None)
 
-    turns = list(session["turns"].values())
-    idx = turns.index(turn)
-    context = [t["text"] for t in turns[max(0, idx - 3):idx]]
+    context = recent_context(session, turn)
 
     if req.mode == "understand":
         memory = store.lookup(contact["contact_id"], text) if contact else []
@@ -138,9 +152,7 @@ def rewrite(req: RewriteReq):
     if req.meaning is None or not req.meaning.strip():
         suggested = turn["text"]   # 跳过：保留原文
     else:
-        turns = list(session["turns"].values())
-        idx = turns.index(turn)
-        context = [t["text"] for t in turns[max(0, idx - 3):idx]]
+        context = recent_context(session, turn)
         suggested = analyzer.rewrite(turn["text"], req.meaning, req.style, context)
     turn["final_text"] = suggested
     return {"turn_id": req.turn_id, "original": turn["text"], "suggested_text": suggested}

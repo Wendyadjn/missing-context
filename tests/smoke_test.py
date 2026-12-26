@@ -8,6 +8,9 @@ import struct
 import tempfile
 import wave
 
+for key in ("BASE_URL", "MODEL", "API_KEY"):
+    os.environ["MC_LLM_" + key] = ""
+
 os.environ["MC_DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 
 from fastapi.testclient import TestClient  # noqa: E402
