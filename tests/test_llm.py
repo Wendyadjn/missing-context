@@ -60,6 +60,19 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.client.post("/rewrite", json=turn).json()["suggested_text"], "先别约了")
         self.assertEqual(self.post.call_count, 2)
 
+    def test_missing_information(self):
+        self.reply(dict(CLEAR, kind="incomplete", explicit="包含安装",
+                        uncertain="运费未知", follow_up="是否包含运费？"))
+        r = self.analyze("包含安装", context_text="运费也包吗？")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["ambiguous"])
+
+        self.reply(dict(question="要换成哪个邮箱？", options=[], why="缺少新地址"))
+        r = self.analyze("换一个吧", "express", context_text="发原邮箱吗？")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["needs_clarification"])
+        self.assertEqual(r.json()["options"], [])
+
     def test_invalid(self):
         for data in [{}, dict(CLEAR, kind="correction", highlight="虚构"),
                      dict(CLEAR, evidence=[{"start_s": 5}]), dict(CLEAR, uncertain="缺失")]:

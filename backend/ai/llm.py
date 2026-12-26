@@ -29,7 +29,7 @@ class Output(BaseModel):
 
 
 class Understanding(Output):
-    kind: Literal["clear", "correction", "tentative", "indirect"]
+    kind: Literal["clear", "correction", "tentative", "indirect", "incomplete"]
     explicit: str = Field(min_length=1)
     uncertain: str
     follow_up: str
@@ -77,7 +77,8 @@ def understand(text, context):
     highlight = result["highlight"]
     ambiguous = bool(result["uncertain"])
     if (highlight not in text or bool(highlight) != (result["kind"] == "correction")
-            or ambiguous != bool(result["follow_up"]) or (result["kind"] == "clear" and ambiguous)):
+            or ambiguous != bool(result["follow_up"]) or (result["kind"] == "clear" and ambiguous)
+            or (result["kind"] == "incomplete" and not ambiguous)):
         raise ModelError("模型的引文或澄清信息不一致，请重试")
     return dict(result, ambiguous=ambiguous, quote=text, follow_up_en="")
 
@@ -85,10 +86,10 @@ def understand(text, context):
 def express(text, context):
     result = request(tasks.EXPRESS, Expression, dict(text=text, context=context))
     options = result["options"]
-    if (bool(result["question"]) != bool(options) or len(options) == 1
+    if ((options and not result["question"]) or len(options) == 1
             or "" in options or len(set(options)) != len(options)):
         raise ModelError("模型的澄清选项无效，请重试")
-    return dict(result, needs_clarification=bool(options), quote=text)
+    return dict(result, needs_clarification=bool(result["question"]), quote=text)
 
 
 def rewrite(text, meaning, style, context):

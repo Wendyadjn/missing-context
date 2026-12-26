@@ -276,7 +276,7 @@ async function checkExpress() {
       <div class="quote">“${esc(r.quote)}”</div>
       <p class="ask-text">${esc(r.question)}</p>
       <div class="options">${r.options.map(o => `<button data-m="${esc(o)}">${esc(o)}</button>`).join("")}</div>
-      <div class="self-fill"><input id="e-own" placeholder="都不是？自己说说你想表达什么"><button id="e-own-btn">✏️ 用我的说法</button></div>
+      <div class="self-fill"><input id="e-own" placeholder="${r.options.length ? "都不是？自己说说你想表达什么" : "填写需要补充的信息"}"><button id="e-own-btn">✏️ 用我的说法</button></div>
       <p><button class="ghost" id="e-skip">⏭ 跳过，保留原文</button></p>
       <p class="small muted">${esc(r.why)}</p></div>`;
     $$("[data-m]", box).forEach(b => b.onclick = () => doRewrite(b.dataset.m));
