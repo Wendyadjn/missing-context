@@ -1,98 +1,133 @@
-"""语音输入与声学分析（组员 D 的模块）——样例版。
-
-真实能力：读取浏览器上传的 WAV，用能量阈值找出说话区间和句内停顿（真实测量）。
-模拟能力：文字转写。样例不带语音识别模型，文字来自演示样例或由用户在字幕框里校对。
-D 接入 SenseVoice / faster-whisper 后，只需替换 `_asr()`，返回结构保持不变。
-"""
-import audioop
+"""Drop-in speech middleware. Callable provider: canonical WAV bytes -> timed segments."""
 import io
+from .decoder import decode
+from .acoustics import enrich
+import os
 import wave
-
-FRAME_S = 0.03          # 每帧 30 毫秒
-MIN_PAUSE_S = 0.25      # 句内静音超过 0.25 秒才算“停顿”
-
-
-def _asr(data, hint):
-    """模拟转写。返回 (文字, 是否为模拟)。"""
-    return (hint or "").strip(), True
+import math
+import time
+from array import array
+from sys import byteorder
+from .local_asr import windows, vosk_cn, whisper_cn, sense_cn
 
 
-def _split_text(text, segments):
-    """把整句文字按时长比例分到各个说话片段上，方便逐段回听。"""
-    if not text or not segments:
+def measure(raw, r):
+    samples = array('h',raw)
+    if byteorder!='little': samples.byteswap()
+    levels=[]
+    for i in range(0,len(samples)-159,160):
+        frame=samples[i:i+160]
+        levels.append(math.sqrt(sum(v*v for v in frame)/160))
+    peak=max(levels)
+    if peak<300:
+        r['quality_flags'].append('LOW_LEVEL')
+        r.update(silent=True,status='silent')
+        r['notes'].append('音量过低，请靠近麦克风重录。')
         return
-    tokens = text.split() if " " in text.strip() else list(text)
-    sep = " " if " " in text.strip() else ""
-    total = sum(s["end_s"] - s["start_s"] for s in segments) or 1.0
-    idx, acc = 0, 0.0
-    for i, seg in enumerate(segments):
-        acc += seg["end_s"] - seg["start_s"]
-        upto = len(tokens) if i == len(segments) - 1 else int(round(len(tokens) * acc / total))
-        seg["text"] = sep.join(tokens[idx:upto])
-        idx = upto
+    noise=sorted(levels)[len(levels)//5]
+    if noise*3>=peak:
+        r['quality_flags'].append('LOW_CONTRAST')
+        r['notes'].append('能量对比不足，无法可靠定位停顿。')
+        return
+    threshold=max(noise*3,peak*.1,80)
+    active=[i for i,v in enumerate(levels) if v>threshold]
+    # Suppress isolated short edge sounds before measuring internal gaps.
+    blocks=[]
+    for idx in active:
+        if not blocks or idx-blocks[-1][-1]>5:
+            blocks.append([])
+        blocks[-1].append(idx)
+    # Only trim the outer edges, never suppress quiet syllables inside speech.
+    while blocks and len(blocks[0])<12:
+        blocks.pop(0)
+    while blocks and len(blocks[-1])<12:
+        blocks.pop()
+    active=[idx for group in blocks for idx in group]
+    if not active:
+        r['notes'].append('缺少稳定发声区间，停顿不可测。')
+        return
+    first=prev=active[0]
+    for i in active[1:]:
+        if (i-prev-1)*10>=250:
+            end=round((prev+1)*.01,2)
+            r['segments'].append(dict(start_s=round(first*.01,2),end_s=end,text=''))
+            r['pauses'].append(dict(start_s=end,end_s=round(i*.01,2)))
+            first=i
+        prev=i
+    r['segments'].append(dict(start_s=round(first*.01,2),end_s=round((prev+1)*.01,2),text=''))
+    r['pause_available']=True
 
 
-def transcribe(data, hint=""):
-    text, is_mock = _asr(data, hint)
-    result = {
-        "text": text,
-        "segments": [],
-        "pauses": [],
-        "duration_s": None,
-        "silent": False,
-        "engine": "mock-asr + energy-vad",
-        "notes": [],
-    }
-    if is_mock:
-        result["notes"].append("文字为模拟转写（演示用）；停顿和时间点是对你录音的真实测量。")
+def transcribe(data, hint='', *, provider=None, engine=None):
+    started=time.perf_counter()
+    r=_run(data,hint,provider=provider,engine=engine)
+    r['elapsed_ms']=round((time.perf_counter()-started)*1000)
+    return r
 
+
+def _run(data, hint='', *, provider=None, engine=None):
+    mode = 'custom' if provider else (engine or os.getenv('MC_SPEECH','demo'))
+    result = dict(text='', segments=[], pauses=[], duration_s=None, silent=False,
+                  engine=mode, vad_engine=None, acoustic_features=None, notes=[], status='invalid', pause_available=False,
+                  speech_regions=[], quality_flags=[], alignment='none', elapsed_ms=0)
     try:
-        with wave.open(io.BytesIO(data), "rb") as w:
-            nch, width, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
-            raw = w.readframes(n)
-    except (wave.Error, EOFError):
-        result["notes"].append("无法解码音频（需要 WAV），本句不显示声音证据。")
+        raw=decode(data)
+        n=len(raw)//2
+    except Exception as exc:
+        result['quality_flags'].append('DECODER_MISSING' if isinstance(exc,ImportError) else 'DECODE_FAILED')
+        result['notes'].append('无法读取：请用 0.25–30 秒的短音频并检查解码依赖。')
         return result
-
-    if nch > 1:
-        raw = audioop.tomono(raw, width, 0.5, 0.5)
-    duration = n / float(rate) if rate else 0.0
-    result["duration_s"] = round(duration, 2)
-
-    step = int(rate * FRAME_S) * width
-    rms = [audioop.rms(raw[i:i + step], width) for i in range(0, len(raw) - step + 1, step)]
-    if not rms:
-        result["silent"] = True
-        result["notes"].append("录音太短。")
+    result['duration_s'] = round(n/16000, 4)
+    measure(raw,result)
+    if result['silent']:
         return result
-
-    peak = max(rms)
-    noise = sorted(rms)[int(len(rms) * 0.2)]
-    if peak < 300:
-        result["silent"] = True
-        result["notes"].append("几乎是静音，请靠近麦克风重新录。")
+    result['speech_regions'] = [dict(start_s=q['start_s'],end_s=q['end_s']) for q in result['segments']]
+    result['vad_engine']='energy'
+    if (mode in ('sensevoice','whisper') or os.getenv('MC_VAD')=='silero') and not enrich(raw,result):
         return result
-    if noise > peak * 0.3:
-        result["notes"].append("背景噪声较大，停顿检测可能不准。")
-
-    thr = max(noise * 3, peak * 0.1, 80)
-    voiced = [r > thr for r in rms]
-    first = voiced.index(True)
-    last = len(voiced) - 1 - voiced[::-1].index(True)
-
-    seg_start, i = first, first
-    while i <= last:
-        if not voiced[i]:
-            j = i
-            while j <= last and not voiced[j]:
-                j += 1
-            if (j - i) * FRAME_S >= MIN_PAUSE_S:
-                result["segments"].append({"start_s": round(seg_start * FRAME_S, 2), "end_s": round(i * FRAME_S, 2)})
-                result["pauses"].append({"start_s": round(i * FRAME_S, 2), "end_s": round(j * FRAME_S, 2)})
-                seg_start = j
-            i = j
-        else:
-            i += 1
-    result["segments"].append({"start_s": round(seg_start * FRAME_S, 2), "end_s": round((last + 1) * FRAME_S, 2)})
-    _split_text(text, result["segments"])
+    if mode == 'demo':
+        result.update(status='demo',text=hint.strip())
+        result['notes'].append('演示字幕来自样例或手输；低能量区间来自录音。')
+    else:
+        buf=io.BytesIO()
+        with wave.open(buf,'wb') as output:
+            output.setparams((1,2,16000,0,'NONE',''))
+            output.writeframes(raw)
+        result['status']='asr_failed'
+        try:
+            fn = provider or {'windows':windows,'vosk':vosk_cn,'whisper':whisper_cn,'sensevoice':sense_cn}[mode]
+            raw_result = fn(buf.getvalue())
+            if isinstance(raw_result, dict):
+                parts = raw_result.get('segments') or []
+                text = raw_result.get('text', '').strip()
+                unit = raw_result.get('alignment', 'segment')
+            else:
+                parts = list(raw_result)
+                text = ''.join(p['text'] for p in parts).strip()
+                unit = 'phrase' if mode=='windows' else 'segment'
+            if not text:
+                result['notes'].append('未识别到文字，请回听或手填。')
+            else:
+                result.update(text=text, status='ok')
+                if unit=='none':
+                    result['notes'].append('当前引擎只返回整句；可回听人声区间，不提供逐字对齐。')
+                elif valid_times(parts, text, n/16000) and unit in ('phrase','word','segment'):
+                    result.update(segments=parts, alignment=unit)
+                else:
+                    result['notes'].append('识别时间戳缺失或不可靠，仅显示可测量的声音区间。')
+        except Exception as exc:
+            result['notes'].append('转写失败（%s），请检查本机引擎或手动填写。'%type(exc).__name__)
     return result
+
+
+def valid_times(parts, text, duration):
+    try:
+        prev = 0
+        for part in parts:
+            a,b = part['start_s'], part['end_s']
+            if not prev <= a < b <= duration or not isinstance(part['text'],str):
+                return False
+            prev = b
+        return ''.join(''.join(q['text'] for q in parts).split()) == ''.join(text.split())
+    except (KeyError, TypeError, ValueError):
+        return False
