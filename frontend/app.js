@@ -158,7 +158,7 @@ async function handleAudio(blob) {
     state.audio[r.turn_id] = { url: URL.createObjectURL(wav), duration, pauses: r.pauses, segments: r.segments };
     if (r.silent) { st.textContent = "😶 " + r.notes.join(" ") + " 可以再录一次。"; return; }
     if (r.text) $("#u-text").value = r.text;
-    else $("#u-text").placeholder = "（演示版没有语音识别）请在这里输入你刚才说的话";
+    else $("#u-text").placeholder = "未生成字幕，请在这里输入刚才说的话";
     st.textContent = `✅ 录到 ${duration.toFixed(1)} 秒，测到 ${r.pauses.length} 处停顿。字幕不对可以直接改。`;
     renderTimeline(r.turn_id); $("#u-notes").textContent = " " + r.notes.join(" ");
   } catch (e) {
