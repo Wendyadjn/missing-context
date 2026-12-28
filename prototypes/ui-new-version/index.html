@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Missing Context · 声音与文字 · studio</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Missing Context · Studio Live</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f7f8f4;color:#192b27;font:17px/1.6 "PingFang SC",system-ui,sans-serif;--g:#185d49;--line:#dce3df}button,select,input,textarea{font:inherit;color:inherit}button,select{cursor:pointer;background:white;border:1px solid var(--line);border-radius:9px;padding:7px 13px;font-size:.92em;font-weight:550}button:hover,select:hover{box-shadow:0 0 0 2px #26765e40}button:active{transform:scale(.97)}.green,button.on{background:var(--g);color:white;border-color:var(--g)}header{background:white;border-bottom:1px solid var(--line)}header>div,main{width:min(94%,1190px);margin:auto}.row,nav,header>div,.player,.modes{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header>div{padding:16px 0}.brand{font:700 23px Georgia;letter-spacing:-.7px;display:flex;align-items:center;gap:10px;margin-right:auto}.brand svg{width:36px}.modes{gap:2px;background:#edf1ed;padding:4px;border-radius:12px}.modes button,nav button,.plain{background:transparent;border:0}.modes .on{background:white;color:var(--g);box-shadow:0 1px 4px #132b241c}main{padding:22px 0 60px}.spread{justify-content:space-between}.bar{margin-bottom:18px}.bar b{font-size:1.1em}.avatar,.num{display:inline-grid;place-items:center;width:33px;height:33px;border-radius:50%;background:#deece3;color:var(--g);font-weight:700}.num{font:600 15px system-ui;border-radius:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}section{background:white;border:1px solid var(--line);border-radius:18px;padding:24px;min-width:0;box-shadow:0 3px 8px #203c3005}h2{display:flex;gap:11px;align-items:center;font-size:1.24em;margin:0 0 18px}small,label,summary,.muted{color:#50645c;font-size:.88em}input,textarea{border:1px solid #ccd8d1;border-radius:9px;padding:11px 13px;width:100%;display:block;margin:5px 0 16px;resize:vertical}audio{display:none}.player{background:#eff5f0;padding:15px;border-radius:13px;flex-wrap:nowrap;margin-top:10px}.player button{border-radius:50%;width:44px;height:44px;padding:0}#wave{display:flex;align-items:center;gap:2px;height:56px;flex:1;cursor:pointer;position:relative}i{background:#76a392;flex:1;border-radius:5px}i.pause{background:#c07024;min-height:25%}i.done{background:#145541}#pause{color:#884714;background:#fff2dc;border:0;font-size:.84em;margin:9px 0 18px}#quote{font-size:1.32em;line-height:1.8;margin:6px 0 18px;padding:15px;background:#f7f8f7;border-left:3px solid #448c73;border-radius:6px;min-height:96px}mark{background:#ffedbd;border-bottom:2px solid #cd8a2b;cursor:pointer;color:inherit}#quote .playing{color:#12604b;background:#d5eedf}.box{padding:13px 16px;border-radius:12px;margin:10px 0;background:#ebf6ee;font-size:1.04em}.box b{display:block;color:#176044;font-size:.94em;margin-bottom:3px}.amber{background:#fff4dc;cursor:pointer}.amber b{color:#87490a}.purple{background:#f3effc}.purple b{color:#664299}.blue{background:#eaf2ff}.blue b{color:#244e91}#question{font-weight:600;font-size:1.1em;margin-bottom:12px}summary{cursor:pointer}#draft{margin-top:18px}#draft textarea{margin:0;flex:1;min-width:180px}#steps{display:none}.C main{max-width:880px}.C .grid{display:block}.C .grid section+section{margin-top:18px}.C #steps{display:flex;justify-content:space-between;margin-bottom:20px;align-items:center}.C #steps button{color:var(--g);background:none;border:0}.C nav{order:3;width:100%;justify-content:center}.C header>div{max-width:880px}.C #quote{min-height:0}.C .box{padding:17px}.C .num{border-radius:50%;color:white;background:var(--g)}.flash{animation:pulse 1s ease} @keyframes pulse{25%{box-shadow:0 0 0 4px #d2923b}}dialog{width:min(92%,500px);border:none;border-radius:16px;padding:25px}dialog::backdrop{background:#10281e55}#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#143f34;color:white;padding:10px 20px;border-radius:12px;z-index:4}#toast:empty,[hidden]{display:none!important}button:focus-visible,mark:focus-visible{outline:3px solid #517cba}
 @media(max-width:960px){.grid{display:block}.grid section+section{margin-top:14px}nav{order:3;width:100%}section{padding:16px}#steps{flex-wrap:wrap}.bar{gap:12px}.brand{font-size:20px}.player{padding:9px}nav button,.C #steps button{padding:6px}#draft textarea{flex-basis:100%}}
@@ -28,21 +28,21 @@ h2{font-size:1.18em;font-weight:650;margin-bottom:20px}
 </style>
 <style>
 body{--bg:#f1eee4;--fg:#28261f;--mut:#665f51;--g:#963b23;--line:#bfb9a9;--hi:#f6d6aa;background:var(--bg);color:var(--fg)}
-body[data-s="sea"]{--bg:#edf6f7;--fg:#122e45;--mut:#3d6178;--g:#075395;--line:#afcbd6;--hi:#b8e3f5}
+
 body[data-s="studio"]{--bg:#161719;--fg:#eeeae3;--mut:#b9babd;--g:#ff9865;--line:#46464a;--hi:#784227;color-scheme:dark}
 header>div,main,.stage{width:min(92%,1160px);margin:auto}header{border:0}header>div{padding:12px 0}.brand{font:italic 600 25px Georgia;color:var(--fg)}.brand svg,.avatar{display:none}
-button,select,input,textarea,#size,#edit,#copy,#read,#speak,#pause,.box b,#ask b,.amber b,summary,small,.muted,label,#why p,#memo{color:var(--mut);background:transparent}input,textarea,select,button{border-color:var(--line);border-radius:5px}input,textarea,select{color:var(--fg)}button:hover,nav button:hover,#edit:hover,#copy:hover,#speak:hover{background:color-mix(in srgb,var(--g) 9%,transparent);box-shadow:none;color:var(--g)}button.green{color:var(--bg);background:var(--g)}button.green:hover{filter:brightness(1.15)}#skin{font-size:15px}dialog{background:var(--bg);color:var(--fg)}
+button,select,input,textarea,#size,#edit,#copy,#read,#speak,#pause,.box b,#ask b,.amber b,summary,small,.muted,label,#why p,#memo{color:var(--mut);background:transparent}input,textarea,select,button{border-color:var(--line);border-radius:5px}input,textarea,select{color:var(--fg)}button:hover,nav button:hover,#edit:hover,#copy:hover,#speak:hover{background:color-mix(in srgb,var(--g) 9%,transparent);box-shadow:none;color:var(--g)}button.green{color:var(--bg);background:var(--g)}button.green:hover{filter:brightness(1.15)}dialog{background:var(--bg);color:var(--fg)}
 .stage{position:relative;height:145px;overflow:hidden;border-block:1px solid var(--line)}canvas{width:100%;height:100%;display:block}.stage button{position:absolute;bottom:8px;right:9px;background:var(--bg);font:14px monospace;padding:5px 9px}
 main{padding-top:12px}.bar{margin:0 0 12px}.grid,section,#draft{background:none;border:0;border-radius:0;box-shadow:none}.grid,#draft{border-top:1px solid var(--line);overflow:visible}#input{padding-left:0}#result{padding-right:0}#draft{margin:0;padding:18px 0}#prev,#quote,.box{color:var(--fg)}.box{font-size:1.07em}#gap.amber{border-color:var(--g)}#gap:hover,#quote .playing{background:var(--hi);color:var(--fg)}mark{background:var(--hi);color:var(--fg);border-color:var(--g)}#label,#pause,#edit{color:var(--g)}i{background:var(--line)}i.done{background:var(--g)}#quote{line-height:1.65}#question{font-size:1.13em}h2{margin-bottom:14px}#draft textarea::placeholder{color:var(--mut)}
-[data-s=paper] .stage{height:105px;border-top:3px solid}[data-s=paper] h2,[data-s=paper] #quote,[data-s=paper] #question{font-family:"Songti SC",serif;font-weight:600}[data-s=paper] #quote{font-size:1.55em}[data-s=paper] .brand{font-size:28px}[data-s=paper] .grid{border-top:2px solid}[data-s=paper] button,[data-s=paper] select{border-radius:1px}
-[data-s=sea] .stage{width:100%;height:175px;border:0}[data-s=sea] .grid{background:#ffffffb3;border-radius:16px;border:1px solid var(--line)}[data-s=sea] section{padding:24px}[data-s=sea] #draft{padding:16px 0;border:0}[data-s=sea] button,[data-s=sea] select{border-radius:22px}[data-s=sea] .brand{font:600 23px system-ui;letter-spacing:-1px}
+
+
 [data-s=studio] .brand{font:600 20px monospace;letter-spacing:-1px}[data-s=studio] .brand:before{content:"";width:11px;height:11px;background:var(--g);border-radius:50%}[data-s=studio] .stage{height:128px;background:#101113}[data-s=studio] #clock,[data-s=studio] .bar b{font-family:monospace;color:var(--g)}[data-s=studio] .player{background:#212326;padding:10px;border-radius:3px}[data-s=studio] #ask{background:#222326;padding:15px;border:0}[data-s=studio] .num{display:inline;color:var(--g);background:none;width:auto;height:auto;font:15px monospace}
-@media(min-width:801px){[data-s=paper] .grid{grid-template-columns:56% 44%}[data-s=studio] .grid{grid-template-columns:47% 53%}}
-@media(max-width:800px){#result,section{padding:18px 0}header>div{gap:6px}.brand,[data-s=paper] .brand,[data-s=sea] .brand,[data-s=studio] .brand{font-size:18px}#skin{max-width:116px;padding:6px}#size{padding:5px}body .stage{height:104px!important}nav{order:4}#input{border-right:0}#wave{min-width:0}}
+@media(min-width:801px){[data-s=studio] .grid{grid-template-columns:47% 53%}}
+@media(max-width:800px){#result,section{padding:18px 0}header>div{gap:6px}[data-s=studio] .brand{font-size:18px}#size{padding:5px}body .stage{height:104px!important}nav{order:4}#input{border-right:0}#wave{min-width:0}}
 </style>
-<header><div><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="#185d49"/><path d="M8 16v5m5-10v14m5-17v20m5-15v10m5-7v4" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg>Missing Context</div>
+<body data-s="studio"><header><div><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="#185d49"/><path d="M8 16v5m5-10v14m5-17v20m5-15v10m5-7v4" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg>Missing Context</div>
 <nav><button class="on" id="listen">听懂对方</button><button id="write">准备回复</button><button id="memory">记忆</button><button id="historyBtn">复盘</button></nav>
-<div class="modes" hidden><button id="C">C · 步骤</button><button id="D">D · 双栏</button></div><select id="skin" aria-label="切换视觉风格"><option value="sea">01 字潮</option><option value="paper">02 纸刊</option><option value="studio">03 录音棚</option></select><button id="size" title="调整字号">Aa</button></div></header>
+<button id="size" title="调整字号">Aa</button></div></header>
 <div class="stage"><canvas id="art" aria-hidden="true"></canvas><button id="motion"></button></div><main><div id="steps"><button data-to="input">① 听一句</button>→<button data-to="result">② 看依据</button>→<button data-to="ask">③ 问清楚</button>→<button data-to="draft">④ 写回复</button>→<button id="reuse">⑤ 看记忆</button></div>
 <div class="row spread bar"><div class="row"><span class="avatar">A</span><b>Alex</b><span class="muted" id="scene">组会</span></div><div class="row"><small>示例</small><select id="example" aria-label="切换样例"><option>报告交付</option><option>取件号更正</option></select></div></div>
 <div class="grid"><section id="input"><h2><span class="num">01</span>原声与字幕</h2>
@@ -65,8 +65,7 @@ const $=id=>document.getElementById(id),audio=$('audio'),src=audio.src,bars=$('w
 let timer,end=Infinity,custom=false,rec,remember=true,scale=0,job,blobURL;
 function note(s){$('toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',2300)}
 function jump(e){e.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})}
-function layout(){let v='D';document.body.className=v;for(let a of ['C','D']){$(a).classList.toggle('on',v===a);$(a).onclick=()=>location.hash=a}}
-onhashchange=layout;layout();
+
 $('size').onclick=()=>{scale=(scale+1)%3;document.body.style.fontSize=[17,19,21][scale]+'px';note(['标准字号','大号','特大号'][scale])};
 document.querySelectorAll('[data-to]').forEach(b=>b.onclick=()=>jump($(b.dataset.to)));
 $('listen').onclick=()=>jump($('input'));$('write').onclick=()=>{reply.focus();jump(reply)};
@@ -175,31 +174,17 @@ $('write').onclick=()=>{reply.focus();jump(reply)};
 $('tone').onchange=()=>{if(!$('answers').hidden){if(reply.value && !reply.dataset.auto){note('已保留手写内容，点「带入回复」使用新语气');return}use()}};
 reply.oninput=()=>delete reply.dataset.auto;
 reset()
-const art=$('art'),ctx=art.getContext('2d'),skin=$('skin'),motion=$('motion');
-let moving=!matchMedia('(prefers-reduced-motion: reduce)').matches,phase=0,last=0;
+const art=$('art'),ctx=art.getContext('2d'),motion=$('motion');
+let moving=true,phase=0,last=0;
 function paint(){
 const w=art.clientWidth,h=art.clientHeight;
 if(art.width!==w*2||art.height!==h*2){art.width=w*2;art.height=h*2}
 ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,w,h);
-let t=phase+audio.currentTime*.45,{sin,cos,exp}=Math;
-if(skin.value==='sea'){
-ctx.font='11px monospace';
-for(let x=0;x<w;x+=7){
-let u=x/w,a=h*(.49+.19*sin(8*u+t)+.11*cos(13*u-t)),b=h*(.51+.22*cos(9*u+t*.7));
-for(let y=8;y<h;y+=10){
-let d=.75*exp(-(((a-y)/(h*.14))**2))+.59*exp(-(((b-y)/(h*.17))**2))+.09*sin(x*14+y*33);
-if(d<.08)continue;ctx.fillStyle='rgba(6,83,144,'+Math.min(1,d+.15)+')';ctx.fillText('·:≋+川听言語聲'[Math.min(8,Math.floor(d*7))],x,y)
-}}
-}else if(skin.value==='paper'){
-ctx.fillStyle='#963b23';ctx.beginPath();ctx.arc(w*.76,h*.5,h*.39,0,7);ctx.fill();
-for(let k=0;k<46;k++){ctx.strokeStyle='#28261f';ctx.lineWidth=.65;ctx.beginPath();for(let x=0;x<=w;x+=2){let u=x/w;ctx.lineTo(x,h*(.52+.33*sin(u*10+t*.35+k*.061)*sin(u*4+k*.032)+.07*cos(u*23+k*.13)))}ctx.stroke()}
-}else{
 spectrum(w,h)
-}}
+}
 let lastBeat=0;
-function frame(ms){if(ms-lastBeat>65){if(moving)phase+=.025;lastBeat=ms}if(ms-last>(skin.value==="studio"?30:65)){if(moving)paint();last=ms}requestAnimationFrame(frame)}
-function mode(){skin.value=['sea','paper','studio'].includes(location.hash.slice(1))?location.hash.slice(1):'studio';document.body.dataset.s=skin.value;if(skin.value==='studio'){moving=true;caption()}paint()}
-skin.onchange=()=>location.hash=skin.value;addEventListener('hashchange',mode);addEventListener('resize',paint);
+function frame(ms){if(ms-lastBeat>65){if(moving)phase+=.025;lastBeat=ms}if(ms-last>30){if(moving)paint();last=ms}requestAnimationFrame(frame)}
+addEventListener('resize',paint);
 function caption(){motion.textContent=moving?'Ⅱ':'▶';motion.title=moving?'冻结显示':'恢复显示';motion.setAttribute('aria-label',motion.title)}
-motion.onclick=()=>{moving=!moving;caption()};caption();mode();requestAnimationFrame(frame)
+motion.onclick=()=>{moving=!moving;caption()};caption();paint();requestAnimationFrame(frame)
 </script></html>
