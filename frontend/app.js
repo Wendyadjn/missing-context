@@ -24,7 +24,9 @@ const sceneSelectHtml = (defaultScene = "全部场景") =>
 const state = {
   sessionId: initSessionId(),
   uTurn: null,          // 当前“听懂对方”的发言编号
+  uText: "",            // 上次分析“听懂对方”时提交的文字（判断是否换了一句新话）
   eTurn: null,          // 当前“准备回复”的发言编号
+  eText: "",            // 上次检查“准备回复”时提交的草稿（同一草稿重复检查时复用发言编号）
   analyzedContact: null,// 上一次“听懂对方”分析时的联系人
   hint: "",             // 演示样例的标准文字（模拟转写用）
   audio: {},            // turn_id -> {url, duration, pauses, segments, isWav}
@@ -221,20 +223,48 @@ const U_EXAMPLES = {
 $$("[data-u]").forEach(b => b.addEventListener("click", () => {
   const ex = U_EXAMPLES[b.dataset.u];
   $("#u-context").value = ex.ctx; $("#u-text").value = ex.text; $("#contact").value = ex.contact;
-  state.hint = ex.text; state.uTurn = null;
+  state.hint = ex.text; state.uTurn = null; state.uText = "";
   $("#audio-box").hidden = true; resetUnderstandResult();
   $("#rec-status").textContent = "已填入样例。也可以按住 ● 把这句话读一遍，体验真实的频谱与停顿检测。";
 }));
-$("#u-text").addEventListener("input", () => { state.hint = ""; });
+$("#u-text").addEventListener("input", () => {
+  state.hint = "";
+  // 清空字幕视为要分析新的一句：解除与上一段录音的绑定，避免旧停顿被当成新句子的证据
+  if (!$("#u-text").value.trim() && state.uTurn && state.audio[state.uTurn]) {
+    detachRecording("字幕已清空：接下来输入的内容会作为新的一句分析，不再绑定刚才的录音。");
+  }
+});
+
+function detachRecording(msg) {
+  state.uTurn = null; state.uText = "";
+  $("#audio-box").hidden = true;
+  $("#u-download").hidden = true;
+  $("#u-timeline").innerHTML = "";
+  $("#u-notes").textContent = "";
+  if (msg) $("#rec-status").textContent = msg;
+}
+$("#u-detach")?.addEventListener("click", () => {
+  detachRecording("已解除录音绑定：现在输入的文字会作为新的一句分析（不带声音证据）。");
+  $("#u-text").focus();
+});
 
 /* ---------------- 录音 / 上传 ---------------- */
 let recorder = null, chunks = [];
+// 打开麦克风是异步的（首次还会弹出授权框）。若用户在麦克风就绪前已经松手，
+// 就不能再开始录音，否则录音会一直开着停不下来。
+let recStarting = false, releasedWhileStarting = false;
 async function startRec() {
-  if (recorder) return;
+  if (recorder || recStarting) return;
+  recStarting = true; releasedWhileStarting = false;
   player.pause();
   try {
     await connectSound();
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (releasedWhileStarting) {
+      stream.getTracks().forEach(t => t.stop());
+      $("#rec-status").textContent = "麦克风已就绪，请重新按住 ● 说话，说完再松开。";
+      return;
+    }
     if (ctxAudio && meter) {
       try { micNode = ctxAudio.createMediaStreamSource(stream); micNode.connect(meter); } catch {}
     }
@@ -253,9 +283,12 @@ async function startRec() {
     try { micNode?.disconnect(); } catch {}
     micNode = null;
     toast("无法打开麦克风：" + e.message);
+  } finally {
+    recStarting = false;
   }
 }
 function stopRec() {
+  if (recStarting) { releasedWhileStarting = true; return; }
   if (!recorder || recorder.state !== "recording") return;
   recorder.stop();
   $("#rec-btn").classList.remove("on"); $("#rec-btn").textContent = "● 按住说话";
@@ -267,7 +300,7 @@ rb.addEventListener("keydown", e => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
     if (e.repeat) return; // 防止长按空格/回车触发浏览器连发导致反复开关麦克风
-    recorder ? stopRec() : startRec();
+    (recorder || recStarting) ? stopRec() : startRec();
   }
 });
 $("#upload").addEventListener("change", e => { if (e.target.files[0]) handleAudio(e.target.files[0]); e.target.value = ""; });
@@ -327,6 +360,7 @@ async function handleAudio(blob) {
     const duration = r.duration_s || localDuration || 0;
     const blobUrl = URL.createObjectURL(uploadBlob);
     state.uTurn = r.turn_id;
+    state.uText = r.text || "";
     state.audio[r.turn_id] = {
       url: blobUrl,
       duration,
@@ -387,12 +421,17 @@ async function analyzeUnderstand() {
   const text = $("#u-text").value.trim(), box = $("#u-result");
   if (!text) return toast("先输入或录一句话");
   box.innerHTML = '<div class="card"><span class="spinner"></span> 正在分析…</div>';
+  // 有录音的发言：改字幕视为校对，继续沿用同一条发言（保留声音证据）。
+  // 纯文字发言：文字变了就是新的一句，新建发言，不覆盖复盘里的上一句。
+  const hasAudio = Boolean(state.uTurn && state.audio[state.uTurn]);
+  const reuseTurn = state.uTurn && (hasAudio || text === state.uText) ? state.uTurn : null;
   try {
     const r = await api("/analyze", { method: "POST", timeout: 20000, body: {
-      mode: "understand", session_id: state.sessionId, turn_id: state.uTurn,
+      mode: "understand", session_id: state.sessionId, turn_id: reuseTurn,
       contact_id: $("#contact").value, text, context_text: $("#u-context").value,
       simulate_failure: $("#fail-toggle").checked } });
     state.uTurn = r.turn_id;
+    state.uText = text;
     renderUnderstand(r);
   } catch (e) {
     box.innerHTML = `<div class="card"><div class="box err"><h3>⚠️ 分析失败：${esc(e.message)}</h3>
@@ -485,6 +524,7 @@ const E_EXAMPLES = {
 $$("[data-e]").forEach(b => b.addEventListener("click", () => {
   const ex = E_EXAMPLES[b.dataset.e];
   $("#e-context").value = ex.ctx; $("#e-text").value = ex.text; $("#e-result").innerHTML = "";
+  state.eTurn = null; state.eText = "";
 }));
 $("#e-check").addEventListener("click", checkExpress);
 
@@ -495,8 +535,11 @@ async function checkExpress() {
   try {
     const r = await api("/analyze", { method: "POST", timeout: 20000, body: {
       mode: "express", session_id: state.sessionId, contact_id: $("#contact").value,
+      // 同一句草稿重复检查时沿用原发言编号，避免复盘里出现重复记录
+      turn_id: state.eTurn && state.eText === text ? state.eTurn : null,
       text, context_text: $("#e-context").value, simulate_failure: $("#fail-toggle").checked } });
     state.eTurn = r.turn_id;
+    state.eText = text;
     if (!r.needs_clarification) return renderDraft(text, text, "👍 " + r.why, r.memory_note);
     box.innerHTML = `<div class="card"><h2>🤔 先确认一下你的意思</h2>
       <div class="quote">“${esc(r.quote)}”</div>

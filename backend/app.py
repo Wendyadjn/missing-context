@@ -189,7 +189,8 @@ def analyze(req: AnalyzeReq):
             session["turns"][existing_ctx_id]["contact_id"] = contact_id
         else:
             prev = [t for t in session["turns"].values() if t is not turn and t.get("contact_id") == contact_id]
-            if not prev or prev[-1]["text"] != ctx_text:
+            # 前文若已出现在最近几条里（例如重复检查同一句、从“听懂对方”带入回复），就不再重复建一条
+            if ctx_text not in [t["text"] for t in prev[-3:]]:
                 ctx_turn = new_turn(session, "我" if req.mode == "understand" else "对方", "context", ctx_text)
                 ctx_turn["contact_id"] = contact_id
                 created_ctx_id = ctx_turn["turn_id"]
