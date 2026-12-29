@@ -222,6 +222,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Missing Context local data
+# Missing Context local data & private human speech recordings (never commit)
 backend/data/
+recorded_dataset/
+recordings/
+*.zip
 *.db

@@ -6,6 +6,8 @@ __pycache__
 *.db
 .env
 backend/data
+recorded_dataset
+recordings
 models
 *.zip
 *.part
