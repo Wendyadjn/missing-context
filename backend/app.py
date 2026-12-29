@@ -52,6 +52,43 @@ def new_turn(session, speaker, mode, text=""):
     return session["turns"][turn_id]
 
 
+SELF_META_KEYS = {"表达风格", "显示偏好"}
+KEEP_LITERAL_OPTION = "按字面意思，保留原话"
+
+
+def lookup_self_phrases(text):
+    """检索本人档案中的自定义表达习惯（排除界面/风格元配置，兼容“我说‘xxx’”写法）。"""
+    low = text.lower()
+    hits = []
+    for p in store.list_prefs(store.SELF):
+        raw_phrase = p["phrase"].strip()
+        if raw_phrase in SELF_META_KEYS:
+            continue
+        cleaned = raw_phrase
+        for prefix in ("我说", "我写", "我发"):
+            if cleaned.startswith(prefix):
+                cleaned = cleaned[len(prefix):].strip()
+        cleaned = cleaned.strip("“”\"'‘’：: ")
+        variants = [v.strip().lower().strip("“”\"'‘’") for v in cleaned.split("/") if v.strip()]
+        if any(v and v in low for v in variants):
+            hits.append(p)
+    return hits
+
+
+def preferred_self_style():
+    """从本人档案读取默认表达风格；未设置时默认 direct。"""
+    for p in store.list_prefs(store.SELF):
+        if p["phrase"].strip() == "表达风格":
+            m = p["meaning"]
+            if "委婉" in m or "礼貌" in m:
+                return "polite"
+            if "简洁" in m:
+                return "concise"
+            if "直接" in m:
+                return "direct"
+    return "direct"
+
+
 def check_contact(contact_id):
     if contact_id in (None, "", "stranger"):
         return None
@@ -77,7 +114,7 @@ class RewriteReq(BaseModel):
     session_id: str
     turn_id: str
     meaning: Optional[str] = None   # None 表示用户选择“跳过”
-    style: str = "direct"           # direct | concise | polite
+    style: Optional[str] = None     # direct | concise | polite；为空时读取本人档案默认风格
 
 
 class PrefReq(BaseModel):
@@ -127,16 +164,26 @@ def analyze(req: AnalyzeReq):
     session = get_session(req.session_id)
 
     turn = session["turns"].get(req.turn_id) if req.turn_id else None
-    if req.context_text and req.context_text.strip():
-        prev = [t for t in session["turns"].values() if t is not turn and t.get("contact_id") == contact_id]
-        if not prev or prev[-1]["text"] != req.context_text.strip():
-            ctx_turn = new_turn(session, "我" if req.mode == "understand" else "对方", "context",
-                                req.context_text.strip())
-            ctx_turn["contact_id"] = contact_id
-            if turn:  # 让上下文排在当前发言之前
-                session["turns"].move_to_end(turn["turn_id"])
+    ctx_text = req.context_text.strip() if req.context_text else ""
+    created_ctx_id = None
+    if ctx_text:
+        existing_ctx_id = turn.get("context_turn_id") if turn else None
+        if existing_ctx_id and existing_ctx_id in session["turns"]:
+            session["turns"][existing_ctx_id]["text"] = ctx_text
+            session["turns"][existing_ctx_id]["contact_id"] = contact_id
+        else:
+            prev = [t for t in session["turns"].values() if t is not turn and t.get("contact_id") == contact_id]
+            if not prev or prev[-1]["text"] != ctx_text:
+                ctx_turn = new_turn(session, "我" if req.mode == "understand" else "对方", "context", ctx_text)
+                ctx_turn["contact_id"] = contact_id
+                created_ctx_id = ctx_turn["turn_id"]
+                if turn:  # 让上下文排在当前发言之前
+                    turn["context_turn_id"] = created_ctx_id
+                    session["turns"].move_to_end(turn["turn_id"])
     if turn is None:
         turn = new_turn(session, "对方" if req.mode == "understand" else "我", req.mode)
+        if created_ctx_id:
+            turn["context_turn_id"] = created_ctx_id
     if 'speech_context' in turn and turn['text'] != text:
         turn['speech_context'].update(alignment='none', token_anchors=[])
         for part in turn['segments']:
@@ -151,7 +198,24 @@ def analyze(req: AnalyzeReq):
         result = analyzer.understand(text, context, turn["pauses"], turn["turn_id"], memory,
                                      contact["name"] if contact else None)
     else:
-        result = analyzer.express(text, context)
+        result = dict(analyzer.express(text, context))
+        self_hits = lookup_self_phrases(text)
+        if self_hits:
+            p = self_hits[0]
+            result["memory_used"] = True
+            result["memory_note"] = "我的档案记录：你说「%s」通常想表达「%s」（场景：%s）。" % (
+                p["phrase"], p["meaning"], p["scene"])
+            if result.get("needs_clarification"):
+                opts = list(result.get("options") or [])
+                if p["meaning"] not in opts:
+                    opts.insert(0, p["meaning"])
+                result["options"] = opts
+            else:
+                result.update(
+                    needs_clarification=True,
+                    question="你在「我的档案」里记录过「%s」的意思，这次要按这个意思改写吗？" % p["phrase"],
+                    options=[p["meaning"], KEEP_LITERAL_OPTION],
+                )
     turn["analysis"] = result
     return dict(result, turn_id=turn["turn_id"], mode=req.mode)
 
@@ -162,13 +226,14 @@ def rewrite(req: RewriteReq):
     turn = session["turns"].get(req.turn_id)
     if not turn:
         raise HTTPException(404, "找不到这条发言")
-    if req.meaning is None or not req.meaning.strip():
-        suggested = turn["text"]   # 跳过：保留原文
+    chosen_style = (req.style or "").strip() or preferred_self_style()
+    if req.meaning is None or not req.meaning.strip() or req.meaning.strip() == KEEP_LITERAL_OPTION:
+        suggested = turn["text"]   # 跳过或选择按字面保留原文
     else:
         context = recent_context(session, turn)
-        suggested = analyzer.rewrite(turn["text"], req.meaning, req.style, context)
+        suggested = analyzer.rewrite(turn["text"], req.meaning, chosen_style, context)
     turn["final_text"] = suggested
-    return {"turn_id": req.turn_id, "original": turn["text"], "suggested_text": suggested}
+    return {"turn_id": req.turn_id, "original": turn["text"], "suggested_text": suggested, "style": chosen_style}
 
 
 @app.get("/preferences")
