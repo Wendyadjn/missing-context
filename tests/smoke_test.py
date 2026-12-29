@@ -83,5 +83,16 @@ r = c.post("/analyze", json={"mode": "understand", "session_id": S, "contact_id"
 check("撤回授权后不再出现旧偏好", not r["memory_used"])
 check("撤回授权后记录已清除", c.post("/contacts/demo-alex/authorization", json={"authorized": True}).status_code == 200
       and c.get("/preferences?subject=demo-alex").json()["items"] == [])
+S2 = "s-dedupe"
+ASK = "需要帮您把预约改到下周吗？"
+a = c.post("/analyze", json={"mode": "express", "session_id": S2, "text": "不用了。", "context_text": ASK}).json()
+b = c.post("/analyze", json={"mode": "express", "session_id": S2, "turn_id": a["turn_id"],
+                             "text": "不用了。", "context_text": ASK}).json()
+turns = c.get("/session/" + S2).json()["turns"]
+check("重复检查同一草稿不产生重复记录", b["turn_id"] == a["turn_id"] and len(turns) == 2)
+d = c.post("/analyze", json={"mode": "express", "session_id": S2, "text": "不用了，谢谢。", "context_text": ASK}).json()
+turns = c.get("/session/" + S2).json()["turns"]
+check("换了草稿新建一条，但不重复记前文", d["turn_id"] != a["turn_id"] and len(turns) == 3)
+
 check("网页可访问", c.get("/").status_code == 200)
 print("\n全部通过 ✅")
