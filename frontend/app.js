@@ -783,5 +783,28 @@ async function loadReview() {
   requestAnimationFrame(frame);
 })();
 
+async function loadRuntimeStatus() {
+  const el = $("#runtime-status");
+  if (!el) return;
+  try {
+    const h = await api("/health");
+    if (h.analysis_engine === "misconfigured") {
+      el.classList.add("warn");
+      el.textContent = "⚠️ .env 语言模型配置不完整（分析将报 503，请补全或清空三项 MC_LLM_* 配置）";
+      return;
+    }
+    el.classList.remove("warn");
+    const speechLabel = h.speech_engine === "demo"
+      ? "本地停顿测量 (demo)"
+      : `${h.speech_engine} (${h.vad_engine})`;
+    const llmLabel = h.analysis_engine === "llm" ? "语言模型已连接" : "本地规则基线";
+    el.textContent = `● 服务在线 · 语音: ${speechLabel} · 语境推理: ${llmLabel}`;
+  } catch {
+    el.textContent = "";
+  }
+}
+
 /* ---------------- 启动 ---------------- */
-Promise.all([loadContacts(), syncSelfPreferences()]).catch(() => toast("连不上后端，请确认已启动 uvicorn"));
+Promise.all([loadContacts(), syncSelfPreferences(), loadRuntimeStatus()]).catch(() =>
+  toast("连不上后端，请确认已启动服务")
+);

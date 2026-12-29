@@ -682,6 +682,19 @@ footer {
   padding: 1.2em 5% 2.4em;
   border-top: 1px solid var(--line);
 }
+.runtime-pill {
+  display: inline-block;
+  font-family: var(--mono);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .2em .85em;
+  margin-bottom: .55em;
+}
+.runtime-pill.warn {
+  border-color: var(--errb);
+  color: var(--errb);
+}
 
 #toast {
   position: fixed;

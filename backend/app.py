@@ -3,6 +3,7 @@
 职责：统一管理会话、发言编号和当前用户；接收网页请求，调用 D（speech）和 A（ai、memory）的模块。
 启动：在仓库根目录运行  python -m uvicorn backend.app:app --port 8000
 """
+import logging
 import os
 import time
 from collections import OrderedDict
@@ -22,8 +23,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = FastAPI(title="Missing Context API", version="0.1.0")
 store.init_db()
 
-# 会话只放在内存里：首版不持久化原始音视频，重启即清空
-SESSIONS = {}
+# 会话只放在单进程内存里：首版不持久化原始音视频，重启即清空；做容量上限防止长期运行内存无限增长
+SESSIONS = OrderedDict()
+MAX_SESSIONS = 200
+MAX_TURNS_PER_SESSION = 100
+
+if int(os.getenv("WEB_CONCURRENCY", "1") or "1") > 1:
+    logging.getLogger("uvicorn.error").warning(
+        "Missing Context 会话保存在单进程内存中，部署时请固定 --workers 1（WEB_CONCURRENCY=1），否则跨进程会丢失发言上下文。"
+    )
 
 
 @app.exception_handler(llm.ModelError)
@@ -40,10 +48,18 @@ def recent_context(session, turn):
 
 
 def get_session(session_id):
-    return SESSIONS.setdefault(session_id, {"turns": OrderedDict(), "counter": 0})
+    if session_id in SESSIONS:
+        SESSIONS.move_to_end(session_id)
+        return SESSIONS[session_id]
+    while len(SESSIONS) >= MAX_SESSIONS:
+        SESSIONS.popitem(last=False)
+    SESSIONS[session_id] = {"turns": OrderedDict(), "counter": 0}
+    return SESSIONS[session_id]
 
 
 def new_turn(session, speaker, mode, text=""):
+    while len(session["turns"]) >= MAX_TURNS_PER_SESSION:
+        session["turns"].popitem(last=False)
     session["counter"] += 1
     turn_id = "t%d" % session["counter"]
     session["turns"][turn_id] = {"turn_id": turn_id, "speaker": speaker, "mode": mode, "text": text,
@@ -278,6 +294,23 @@ def authorize(contact_id: str, req: AuthReq):
 @app.get("/session/{session_id}")
 def session_detail(session_id: str):
     return {"session_id": session_id, "turns": list(get_session(session_id)["turns"].values())}
+
+
+@app.get("/health")
+def health():
+    analysis_engine = "rules"
+    try:
+        if llm.enabled():
+            analysis_engine = "llm"
+    except llm.ModelError:
+        analysis_engine = "misconfigured"
+    return {
+        "status": "ok",
+        "speech_engine": os.getenv("MC_SPEECH", "demo"),
+        "vad_engine": os.getenv("MC_VAD", "energy"),
+        "analysis_engine": analysis_engine,
+        "active_sessions": len(SESSIONS),
+    }
 
 
 @app.post("/demo/reset")
