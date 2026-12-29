@@ -22,6 +22,7 @@
 - `cases_memory.json`：**8 条**双档案记忆对照与防误导用例（每条运行前调用 `/demo/reset` 重置隔离临时库）。
   - 核心指标：已授权联系人命中、当前明确表达覆盖历史习惯、跨联系人/陌生人/已撤回泄露数（`cross_contact_leak`，目标为 0）、撤回授权后读取 403 且重授权后为空列表的清除校验（`revocation_purge_pass`）。
 - `speech_prompts.json`：提供给角色 D（`feature/speech-context`）的 **8 句 ASR 选型考题**与 **6 组同字不同停顿对照台词**（含 `pros_06` 明确确认反例）。
+- `record_speech.py`：零第三方依赖的**可视化跟读录音助手**（纯 Python 标准库），在浏览器中逐句提示台词与停顿要求，自动保存为 `16 kHz / 16-bit / 单声道 WAV`、实时预检音量与句内停顿，并一键打包出可直接喂给 `backend/speech/benchmark.py` 的说话人目录。
 - `run_eval.py`：评测运行器，自动使用临时 SQLite 数据库隔离本地状态。
 - `test_dataset.py`：数据集结构、1:1 平衡性与离线运行器自检单元测试。
 
@@ -46,7 +47,16 @@ python -m evaluation.run_eval --engine llm --suite all --split heldout --out eva
 python -m evaluation.run_eval --engine llm --suite all --strict
 ```
 
-## 四、给角色 D 的 `speech_prompts.json` 使用说明
+## 四、给角色 D 的 `speech_prompts.json` 使用说明与跟读录音助手
+
+```bash
+# 启动零依赖浏览器跟读录音助手（默认保存在本地已忽略目录 recorded_dataset/<说话人>/，切勿提交私人录音）
+python -m evaluation.record_speech
+
+# 也可将输出目录直接指到仓库外，录完即可直接交给语音模块复测：
+python -m evaluation.record_speech --out-dir D:\recordings
+python backend/speech/start_speech.py --benchmark D:\recordings\speaker_01
+```
 
 1. **`asr_benchmark`（8 句）**：正常语速各录 1 遍，重点对比 Vosk / SenseVoice / faster-whisper 在易混数字（15/50、14/40）、否定词（“别删”）、超短句（“先不用了”）、口语迟疑词（“嗯”）与中英混杂句上的转写准确率和 `elapsed_ms`。
 2. **`prosody_contrast_pairs`（6 组）**：每组录 **A 版（流畅无停顿）** 与 **B 版（在 `【停顿】` 处停顿 0.5–1.0 秒）**，文字保持一字不差，用于后续对比「纯文字 vs +停顿线索」。

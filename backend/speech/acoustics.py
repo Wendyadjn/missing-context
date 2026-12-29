@@ -1,12 +1,55 @@
 """Local observations only. All times refer to the uncut 16 kHz PCM."""
 
+import functools
+import hashlib
+import os
+from pathlib import Path
+
+
+@functools.lru_cache(maxsize=1)
+def _silero(path):
+    import onnxruntime as ort
+    if hashlib.sha256(path.read_bytes()).hexdigest() != '4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2':
+        raise ValueError('unexpected VAD asset')
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+    return ort.InferenceSession(str(path), opts, providers=['CPUExecutionProvider'])
 
 
 def _regions(x):
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
-    opts = VadOptions(threshold=0.5, min_speech_duration_ms=96,
-                      min_silence_duration_ms=200, speech_pad_ms=0)
-    return [(s['start']/16000, s['end']/16000) for s in get_speech_timestamps(x, opts)]
+    # Short utterances only. Same v6 ONNX input contract as faster-whisper 1.2.1.
+    import numpy as np
+    default = Path(__file__).resolve().parents[2]/'models'/'silero_vad_v6.onnx'
+    path = Path(os.getenv('MC_VAD_MODEL') or default)
+    if not path.is_file() and not os.getenv('MC_VAD_MODEL'):
+        from importlib.util import find_spec
+        spec = find_spec('faster_whisper')
+        if spec and spec.origin:
+            path = Path(spec.origin).parent/'assets'/'silero_vad_v6.onnx'
+    session = _silero(path)
+    frames = np.pad(x, (0, -len(x) % 512)).reshape(-1,512)
+    inputs = np.zeros((len(frames),576),dtype=np.float32)
+    inputs[:,64:] = frames
+    inputs[1:,:64] = frames[:-1,-64:]
+    state = np.zeros((1,1,128),dtype=np.float32)
+    prob = session.run(None,dict(input=inputs,h=state,c=state.copy()))[0].reshape(-1)
+    if len(prob) != len(frames): raise ValueError('unexpected VAD frame count')
+    # Hysteresis: start at .5, end below .35 for >=200 ms. No trimming or padding.
+    start = silence = None
+    regions = []
+    for i, value in enumerate(prob):
+        pos = i*512
+        if value >= .5:
+            if start is None: start=pos
+            silence=None
+        elif value < .35 and start is not None:
+            if silence is None: silence=pos
+            if pos-silence >= 3200:
+                if silence-start > 1536: regions.append((start/16000,silence/16000))
+                start=silence=None
+    if start is not None and len(x)-start > 1536:
+        regions.append((start/16000,len(x)/16000))
+    return regions
 
 
 def _frames(series, values, regions):

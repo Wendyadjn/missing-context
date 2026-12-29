@@ -62,9 +62,9 @@ def whisper_cn(wav):
     parts = list(segments)
     text = ''.join(s.text for s in parts)
     if all(s.words for s in parts):
-        words = [dict(start_s=w.start,end_s=w.end,text=w.word) for s in parts for w in s.words]
+        words = [dict(start_s=float(w.start),end_s=float(w.end),text=w.word) for s in parts for w in s.words]
         return dict(text=text,segments=words,alignment='word')
-    return dict(text=text,segments=[dict(start_s=s.start,end_s=s.end,text=s.text) for s in parts],alignment='phrase')
+    return dict(text=text,segments=[dict(start_s=float(s.start),end_s=float(s.end),text=s.text) for s in parts],alignment='phrase')
 
 
 @functools.lru_cache(maxsize=1)
@@ -80,10 +80,14 @@ def sense_model():
 
 def sense_cn(wav):
     import numpy as np
-    model=sense_model()
-    stream=model.create_stream()
     with wave.open(io.BytesIO(wav),'rb') as reader:
         x=np.frombuffer(reader.readframes(reader.getnframes()),'<i2').astype('float32')/32768
+    folder = Path(os.getenv('MC_SENSE_DIR', str(MODEL.parent/'sensevoice')))
+    if (folder/'model_quant.onnx').is_file():
+        from .sense_onnx import recognize
+        return recognize(folder, x)
+    model = sense_model()
+    stream = model.create_stream()
     stream.accept_waveform(16000,x)
     model.decode_stream(stream)
     # Do not expose event/emotion labels. VAD regions are not word alignment.

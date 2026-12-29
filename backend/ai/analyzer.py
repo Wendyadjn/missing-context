@@ -29,13 +29,14 @@ def _evidence(turn_id, pauses):
 
 
 # ---------------------------------------------------------------- 理解对方
-def understand(text, context, pauses, turn_id, memory, contact_name=None):
+def understand(text, context, pauses, turn_id, memory, contact_name=None, *, share_pauses=False, preference=None):
     t = text.strip()
     res = {"quote": t, "ambiguous": False, "explicit": "", "uncertain": "", "follow_up": "",
            "follow_up_en": "", "highlight": "", "why": "", "kind": "clear",
            "evidence": _evidence(turn_id, pauses), "memory_note": "", "memory_used": False}
     if llm.enabled():
-        res.update(llm.understand(t, context))
+        res.update(llm.understand(t, context, pauses=pauses if share_pauses else (),
+                                  preference=None if COMMIT_RE.search(t) else preference))
     else:
         _apply_rules(res, t, context)
     return _with_local_evidence(res, t, memory, contact_name)
@@ -87,7 +88,7 @@ def _with_local_evidence(res, t, memory, contact_name):
     if memory:
         who = contact_name or "该联系人"
         if COMMIT_RE.search(t) or (llm.enabled() and not res["ambiguous"]):
-            res["memory_note"] = "这句话本身说得很明确，当前表述优先于 %s 的历史习惯，本次没有使用记忆。" % who
+            res["memory_note"] = "当前明确表述优先于 %s 的历史习惯。" % who
         else:
             p = memory[0]
             res["memory_used"] = True

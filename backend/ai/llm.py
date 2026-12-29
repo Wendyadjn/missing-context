@@ -37,6 +37,10 @@ class Understanding(Output):
     why: str = Field(min_length=1)
 
 
+class GroundedUnderstanding(Understanding):
+    evidence_ids: list[str] = Field(default_factory=list, max_length=9)
+
+
 class Expression(Output):
     question: str
     options: list[str] = Field(max_length=3)
@@ -72,8 +76,25 @@ def request(task, schema, data):
         raise ModelError("模型返回格式错误，请重试") from None
 
 
-def understand(text, context):
-    result = request(tasks.UNDERSTAND, Understanding, dict(text=text, context=context))
+def understand(text, context, *, pauses=(), preference=None):
+    data = dict(text=text, context=context)
+    allowed = set()
+    if pauses:
+        data['pauses'] = [{'id': 'p%d' % i, 'duration_ms': round(1000 * (p['end_s']-p['start_s']))}
+                          for i,p in enumerate(pauses[:8], 1)]
+        allowed.update(p['id'] for p in data['pauses'])
+    if preference:
+        data['memory'] = [dict(id='m1', **preference)]
+        allowed.add('m1')
+    schema = GroundedUnderstanding if allowed else Understanding
+    task = tasks.UNDERSTAND + (tasks.EVIDENCE if allowed else '')
+    result = request(task, schema, data)
+    used = result.get('evidence_ids', [])
+    if not set(used) <= allowed or len(used) != len(set(used)):
+        raise ModelError('模型引用了未提供或重复的声音/偏好证据')
+    result['sent_evidence_ids'] = sorted(allowed)
+    if 'm1' in used and result['kind'] in ('clear', 'correction'):
+        raise ModelError('明确原话或更正不得以记忆为依据')
     highlight = result["highlight"]
     ambiguous = bool(result["uncertain"])
     correction = result["kind"] == "correction"
