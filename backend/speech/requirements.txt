@@ -1,6 +1,6 @@
+# Default Mandarin + Silero v6 + Praat. Other engines are installed on demand.
+numpy>=1.26,<3
+onnxruntime>=1.20,<2
 av==16.0.1
-vosk==0.3.45
-faster-whisper==1.2.1
 praat-parselmouth==0.4.7
 kaldi-native-fbank==1.24.0
-opencc-python-reimplemented==0.1.7

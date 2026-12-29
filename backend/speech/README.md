@@ -1,6 +1,13 @@
 # D · 语音输入与声学证据
 
-基线 `019eab75`。沿用 B 的 FastAPI 应用及原网页。**通过 `backend/speech/START.cmd` 启动，默认 SenseVoiceSmall 中文（CPU / INT8）**。未设置 `MC_SPEECH` 时，直接用原仓库 uvicorn 命令仍为 demo。默认使用本地规则，不发远程文本请求。若要沿用团队配置，运行 `python backend/speech/start_speech.py --team`；若启用文本服务，必须在本机确认，拒绝则退出。无须 API Key。不要将录音、个人标注和模型权重传入公共仓库。
+集成基线 PR #7（含 PR #6）。沿用 B 的 FastAPI 应用及原网页。**通过 `backend/speech/START.cmd` 启动，默认 SenseVoiceSmall 中文（CPU / INT8）**。未设置 `MC_SPEECH` 时，直接用原仓库 uvicorn 命令仍为 demo。默认使用本地规则，不发远程文本请求。若要沿用团队配置，运行 `python backend/speech/start_speech.py --team`；若启用文本服务，必须在本机确认，拒绝则退出。无须 API Key。不要将录音、个人标注和模型权重传入公共仓库。
+
+## 依赖与模式
+
+- 根目录启动器 `python run.py`：文字/演示。`python run.py --speech`：真实中文语音并尊重团队 LLM 配置。默认监听 127.0.0.1:8000。用 `--check` 只体检。
+- 本地默认语音和 Docker 使用 `backend/speech/requirements.txt`。NumPy、ONNX Runtime、kaldi-native-fbank 用于 SenseVoice，PyAV 用于格式兼容，Parselmouth 用于音高/强度。只从校验后的 faster-whisper 1.2.1 发行文件取 Silero v6 ONNX 和许可证；不安装 Whisper 推理栈。离线可设置 `MC_VAD_MODEL` 指向匹配的 silero_vad_v6.onnx，SHA-256 见 acoustics.py。
+- 可选：Whisper 只在选择时安装 faster-whisper，Vosk 只在选择时安装 vosk。评测才装 opencc-python-reimplemented。手动跑完整单测需补装 `python -m pip install opencc-python-reimplemented==0.1.7`。已有环境不会卸载旧依赖。无自动上传或外部模型回退。
+- 参考：[SenseVoice](https://github.com/QwenAudio/SenseVoice/blob/main/model.py)、[Silero VAD](https://github.com/snakers4/silero-vad)、[faster-whisper VAD](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/vad.py)。VAD 固定短音频 16 kHz、512 样本步长、64 样本左上下文，0.50/0.35 双阈值。对照 20 条合成、9 条真人开发样本的原版时间轴；不代表真人集的标注准确率。
 
 ## 启动和验收
 
@@ -14,7 +21,7 @@ B 现场验收：用麦克风录“不是十五号，是五十号”，检查否
 
 `transcribe(data, hint='')` 接收 0.25–30 秒的短音频。`text` 是当前自动转写（仅 demo 使用 hint）；时间以解码后未裁剪录音开头为零点，单位秒。SenseVoice 返回整句字幕，`alignment=none` 时 `segments` 是无字的人声区间，不能作为逐词位置。Whisper 尝试 `alignment=word`，无可靠对齐时不分摊文字。`speech_regions`、`pauses`、`pause_available` 独立于识别文字。Silero VAD v6：阈值 0.5，最短人声 96 ms，最短静音 200 ms，padding 0；只报内部间隔 ≥250 ms。低音量、低对比度、未检出人声或 Silero 不可用时不列停顿。不可测不等于没有停顿。
 
-`acoustic_features` 仅为观测：有效有声帧基频 P10/中位/P90 Hz，Praat 未校准强度中位 dB、人声总秒数。不可用为 null。不得用于直接判断情绪或意图。`quality_flags` 和 `status` 标记异常；`elapsed_ms` 是本地函数时间。会话保留 `speech_context`，校对后取消旧文字对齐和锚点，声学区间保留，不转交外部文本服务。
+`acoustic_features` 仅为观测：有效有声帧基频 P10/中位/P90 Hz，Praat 未校准强度中位 dB、人声总秒数。不可用为 null。不得用于直接判断情绪或意图。`quality_flags` 和 `status` 标记异常；`elapsed_ms` 是本地函数时间。会话保留 `speech_context`，校对后取消旧文字对齐和锚点，声学区间仍保留；仅经本次勾选的可靠间隔时长可以给文字模型，详见根 README。
 
 ## 同语料复测
 

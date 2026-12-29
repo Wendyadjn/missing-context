@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.speech.start_speech import download  # noqa: E402
+from backend.speech.start_speech import download, prepare_vad  # noqa: E402
 
 
 def sha256(path):
@@ -28,6 +28,7 @@ def sha256(path):
 
 
 def fetch(engine, dest):
+    prepare_vad(dest.parent / "silero_vad_v6.onnx")
     spec = json.loads((ROOT / "backend" / "speech" / "weights.json").read_text(encoding="utf-8"))[engine]
     dest.mkdir(parents=True, exist_ok=True)
     for name, expected in spec["files"].items():

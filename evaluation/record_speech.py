@@ -9,9 +9,9 @@ Missing Context 傻瓜式真人语料跟读录音助手 (零第三方依赖 · �
    - 【核心必录 20 条】完全对应 evaluation/speech_prompts.json（8 句 ASR 痛点考题 + 6 组 A/B 同字不同停顿对照）
    - 【进阶可选 29 条】完全对应 evaluation/cases_text.json 全部中文/中英混杂端到端评测题
 3. 自动保存为队友后端（backend/speech/decoder.py）原生直读规格：16 kHz、16-bit PCM、单声道 WAV；
-4. 内置与 backend/speech/transcriber.py 完全一致的音量、底噪与句内停顿（>=0.25s）实时自检，
+4. 内置基于能量法的音量、底噪与句内停顿（>=0.25s）实时自检，
    当场提示“A版是否误停顿 / B版停顿够不够 / 音量是否过低”，避免录完返工；
-5. 一键导出标准数据包 ZIP（含 wav/、manifest.json、队友一键跑分脚本 eval_with_backend.py），录完直接发给队友。
+5. 一键导出标准数据包 ZIP（含顶层 WAV、manifest.json、队友一键跑分脚本 eval_with_backend.py），录完直接发给队友。
 """
 
 import argparse
@@ -522,11 +522,11 @@ TEAMMATE_EVAL_SCRIPT = '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 给队友（角色 D / 角色 C）的一键批量评测脚本：
-将本文件夹放到 missing-context 仓库下任意位置，运行：
-    python eval_with_backend.py --engine vosk
+在 missing-context 仓库根目录运行本文件（录音目录可在仓库外）：
+    python eval_with_backend.py --engine sensevoice
 或同时对比多个引擎：
     python eval_with_backend.py --engine vosk whisper sensevoice
-即可自动读取 manifest.json 与 wav/*.wav，调用 backend.speech.transcriber.transcribe() 输出转写准确率、耗时与 A/B 停顿检测对照表！
+统一使用语音评测器读取顶层 WAV；仅计标准 8 条 ASR、6 对停顿。首次准备环境和模型需联网。
 """
 import argparse
 import json
@@ -541,79 +541,16 @@ def find_repo_root():
             return p
     raise SystemExit("未找到 missing-context 仓库根目录，请将本数据包解压到仓库目录内或从仓库根目录运行。")
 
-def norm(s):
-    import re
-    return re.sub(r"[\\s，。！？、,.!?…“”‘’\\\"']+", "", (s or "")).lower()
-
 def main():
+    import subprocess
     parser = argparse.ArgumentParser()
-    parser.add_argument("--engine", nargs="+", default=["vosk"], help="要测试的引擎，如 vosk whisper sensevoice demo")
-    parser.add_argument("--out", default="speech_eval_report.json", help="输出 JSON 报告文件名")
+    parser.add_argument("--engine", nargs="+", choices=["vosk","sensevoice","whisper"], default=["sensevoice"])
+    parser.add_argument("--out", default="speech_eval_report.json")
     args = parser.parse_args()
-
     repo = find_repo_root()
-    sys.path.insert(0, str(repo))
-    from backend.speech.transcriber import transcribe
-
-    manifest = json.loads((HERE / "manifest.json").read_text(encoding="utf-8"))
-    items = manifest.get("items", [])
-    print(f"加载说话人 [{manifest.get('speaker_id')}] 录音共 {len(items)} 条")
-
-    full_report = {"speaker_id": manifest.get("speaker_id"), "engines": {}}
-
-    for eng in args.engine:
-        print(f"\\n==================== 测试引擎: {eng} ====================")
-        rows = []
-        exact_hits = 0
-        pause_rule_hits = 0
-        pause_rule_total = 0
-
-        for it in items:
-            wav_bytes = (HERE / it["file"]).read_bytes()
-            res = transcribe(wav_bytes, hint=it["expected_text"] if eng == "demo" else "", engine=eng)
-            exact_ok = norm(res.get("text", "")) == norm(it["expected_text"])
-            if exact_ok:
-                exact_hits += 1
-
-            pauses = res.get("pauses") or []
-            expect_p = it.get("expect_pause")
-            pause_ok = None
-            if expect_p is not None:
-                pause_rule_total += 1
-                pause_ok = (len(pauses) > 0) if expect_p else (len(pauses) == 0)
-                if pause_ok:
-                    pause_rule_hits += 1
-
-            tag = "OK" if exact_ok else "DIFF"
-            p_tag = "" if pause_ok is None else (f" | 停顿对照:{'PASS' if pause_ok else 'FAIL'}(测到{len(pauses)}处)")
-            print(f"[{tag}] {it['item_id']:10s} | {res.get('elapsed_ms', 0):4d}ms{p_tag} | 期望: {it['expected_text']} -> 实际: {res.get('text', '')}")
-            rows.append({
-                "item_id": it["item_id"],
-                "expected_text": it["expected_text"],
-                "actual_text": res.get("text", ""),
-                "exact_match_ignoring_punct": exact_ok,
-                "expect_pause": expect_p,
-                "detected_pauses": pauses,
-                "pause_contrast_ok": pause_ok,
-                "pause_available": res.get("pause_available"),
-                "acoustic_features": res.get("acoustic_features"),
-                "quality_flags": res.get("quality_flags"),
-                "elapsed_ms": res.get("elapsed_ms"),
-            })
-
-        summary = {
-            "total": len(rows),
-            "exact_sentence_matches": exact_hits,
-            "pause_contrast_passed": pause_rule_hits,
-            "pause_contrast_total": pause_rule_total,
-            "avg_elapsed_ms": round(sum(r["elapsed_ms"] for r in rows) / max(1, len(rows)), 1),
-        }
-        print(f"--> 小结 ({eng}): 整句完全一致 {exact_hits}/{len(rows)} | A/B停顿对照命中 {pause_rule_hits}/{pause_rule_total} | 平均耗时 {summary['avg_elapsed_ms']} ms")
-        full_report["engines"][eng] = {"summary": summary, "cases": rows}
-
-    out_path = HERE / args.out
-    out_path.write_text(json.dumps(full_report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\\n完整评测报告已保存至: {out_path}")
+    cmd=[sys.executable, str(repo/"backend/speech/start_speech.py"), "--benchmark", str(HERE),
+         "--engines", *args.engine, "--out", str(HERE/args.out)]
+    raise SystemExit(subprocess.call(cmd,cwd=repo))
 
 if __name__ == "__main__":
     main()
@@ -651,7 +588,7 @@ python backend/speech/start_speech.py --benchmark D:\\recordings\\{spk}
 .\\.venv\\mc-speech\\Scripts\\python.exe -m backend.speech.benchmark D:\\recordings\\{spk} --engines sensevoice whisper --out D:\\recordings\\{spk}_report.json
 
 # 方式 B：使用包内自带的轻量跑分脚本
-python D:\\recordings\\{spk}\\eval_with_backend.py --engine vosk
+python D:\\recordings\\{spk}\\eval_with_backend.py --engine sensevoice
 ```
 """
 

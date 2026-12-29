@@ -16,6 +16,17 @@ SHA = '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
 CACHE = ROOT / '.venv' / 'mc-speech'
 
 
+def extras(argv):
+    names = {os.getenv('MC_SPEECH') or 'sensevoice'}
+    packages=[]
+    if '--benchmark' in argv:
+        names = set(argv) & {'whisper','vosk','sensevoice'} if '--engines' in argv else {'sensevoice','whisper'}
+        packages.append('opencc-python-reimplemented==0.1.7')
+    if 'whisper' in names: packages.append('faster-whisper==1.2.1')
+    if 'vosk' in names: packages.append('vosk==0.3.45')
+    return packages
+
+
 def setup():
     if sys.version_info[:2] not in [(3, 11), (3, 12)] or sys.maxsize < 2**32:
         raise RuntimeError('请使用 64 位 Python 3.11 或 3.12。')
@@ -24,11 +35,12 @@ def setup():
         print('创建独立环境 .venv/mc-speech，首次安装需要联网。', flush=True)
         subprocess.run([sys.executable, '-m', 'venv', str(CACHE)], check=True)
     requirements = [ROOT / 'requirements.txt', HERE / 'requirements.txt']
-    ident = hashlib.sha256(b'httpx>=0.27' + b'\n'.join(p.read_bytes() for p in requirements)).hexdigest()
+    packages = extras(sys.argv)
+    ident = hashlib.sha256(repr(packages).encode() + b'\n'.join(p.read_bytes() for p in requirements)).hexdigest()
     stamp = CACHE / 'installed.txt'
     if not stamp.exists() or stamp.read_text().strip() != ident:
         subprocess.run([str(python), '-m', 'pip', 'install', '-r', str(requirements[0]),
-                        '-r', str(requirements[1]), 'httpx>=0.27'], check=True)
+                        '-r', str(requirements[1]), *packages], check=True)
         stamp.write_text(ident)
     return subprocess.call([str(python), '-X', 'utf8', str(Path(__file__).resolve()), '--run', *sys.argv[1:]], cwd=ROOT)
 
@@ -77,6 +89,22 @@ def prepare_model(dest):
         with zipfile.ZipFile(archive) as z:
             z.extractall(work)
         (Path(work) / NAME).rename(dest)
+
+
+def prepare_vad(dest):
+    # Only read the v6 data file from the verified MIT-licensed distribution.
+    digest='4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2'
+    if dest.is_file() and hashlib.sha256(dest.read_bytes()).hexdigest()==digest: return
+    dest.parent.mkdir(exist_ok=True,parents=True)
+    wheel=dest.parent/'vad-source.whl'
+    download('https://files.pythonhosted.org/packages/05/99/49ee85903dee060d9f08297b4a342e5e0bcfca2f027a07b4ee0a38ab13f9/faster_whisper-1.2.1-py3-none-any.whl',wheel,
+             '79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7')
+    with zipfile.ZipFile(wheel) as src:
+        raw=src.read('faster_whisper/assets/silero_vad_v6.onnx')
+        if hashlib.sha256(raw).hexdigest()!=digest: raise RuntimeError('VAD 权重校验失败')
+        (dest.parent/'faster-whisper-LICENSE.txt').write_bytes(src.read('faster_whisper-1.2.1.dist-info/LICENSE'))
+    dest.write_bytes(raw)
+    wheel.unlink()
 
 
 def prepare_asr(engine):
@@ -128,6 +156,9 @@ def run():
         raise SystemExit('可用参数：--team、--check 或 --benchmark <目录>')
     engine=os.environ.get('MC_SPEECH') or 'sensevoice'
     os.environ.update(MC_SPEECH=engine, MC_VAD='silero')
+    vad=Path(os.getenv('MC_VAD_MODEL') or CACHE/'silero_vad_v6.onnx')
+    prepare_vad(vad)
+    os.environ['MC_VAD_MODEL']=str(vad)
     if '--benchmark' in sys.argv:
         from backend.speech import benchmark
         if '--team' in sys.argv:raise SystemExit('评测不能启用团队文本模型')
@@ -146,7 +177,8 @@ def run():
     print("本地转写：", engine)
     print('\n自检：本机中文识别 + 人声定位 + 音高和强度…', flush=True)
     # Use the real route in an isolated, short-lived test session before serving.
-    from backend.app import app, SESSIONS
+    from backend.app import app, SESSIONS, SPEECH_STATUS
+    app.state.speech_prechecked=True
     sid = '_local_speech_startup_probe_'
     with TestClient(app) as client:
         if client.get('/').status_code != 200:
@@ -161,6 +193,7 @@ def run():
     if (result['status'] != 'ok' or not result['text'] or not result.get('turn_id')
             or result['vad_engine'] != 'silero_v6' or not result['acoustic_features']):
         raise RuntimeError('自检失败：' + ' '.join(result['notes'] + result['quality_flags']))
+    SPEECH_STATUS.update(ready=True,detail=result['text'])
     print('自检字幕：', result['text'], '（参考：下午三点开会。字幕仍需核对）')
     if '--check' in sys.argv:
         return 0

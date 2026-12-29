@@ -9,9 +9,12 @@ from statistics import median,mean
 import unicodedata
 
 from .transcriber import transcribe
-from opencc import OpenCC
+from functools import lru_cache
 
-CONVERT = OpenCC("t2s")
+@lru_cache(maxsize=1)
+def converter():
+    from opencc import OpenCC
+    return OpenCC("t2s")
 
 ROOT = Path(__file__).resolve().parents[2]
 DIGITS='零一二三四五六七八九'
@@ -22,7 +25,7 @@ def norm(s):
         n=int(match.group())
         if n<10: return DIGITS[n]
         return (DIGITS[n//10] if n>=20 else '')+'十'+(DIGITS[n%10] if n%10 else '')
-    s=CONVERT.convert(unicodedata.normalize('NFKC',s)).lower()
+    s=converter().convert(unicodedata.normalize('NFKC',s)).lower()
     s=re.sub(r'(?<![0-9])[1-9]?[0-9](?![0-9])',zh,s)
     return ''.join(c for c in s if c.isalnum())
 

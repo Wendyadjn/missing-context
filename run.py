@@ -124,7 +124,7 @@ def main():
                 f"当前解释器为 Python {sys.version.split()[0]}。\n"
                 f"你可以直接不带 --speech 运行 `python run.py`（支持浏览器真实录音、16kHz WAV 停顿检测与手填/样例字幕）。"
             )
-        raise SystemExit(subprocess.call([sys.executable, "-X", "utf8", str(speech_script), "--team"], cwd=ROOT))
+        raise SystemExit(subprocess.call([sys.executable, "-X", "utf8", str(speech_script), "--team", *(["--check"] if args.check else [])], cwd=ROOT))
 
     ensure_env_file()
     if not args.in_venv and not in_project_venv():

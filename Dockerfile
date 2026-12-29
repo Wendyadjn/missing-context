@@ -21,7 +21,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=7860 \
     MC_DB_PATH=/tmp/mc-data/memory.db \
     MC_SPEECH=${SPEECH_ENGINE} \
-    MC_VAD=silero \
     MC_SENSE_DIR=/app/models/sensevoice
 
 # 创建非 root 用户（兼容 Hugging Face Spaces uid=1000 安全策略）
