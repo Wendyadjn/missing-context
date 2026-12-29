@@ -5,6 +5,7 @@
 - 授权检查全部在服务端完成，前端传来的联系人编号本身不代表有权读取。
 """
 import os
+from contextlib import closing, contextmanager
 import sqlite3
 import time
 
@@ -14,11 +15,14 @@ SELF = "self"
 OWNER = "demo-user"  # 样例只有一个登录用户
 
 
+@contextmanager
 def _conn():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    c = sqlite3.connect(DB_PATH)
-    c.row_factory = sqlite3.Row
-    return c
+    # 内层事务负责提交/回滚，外层确保异常路径也关闭连接，释放 Windows 文件句柄。
+    with closing(sqlite3.connect(DB_PATH)) as c:
+        c.row_factory = sqlite3.Row
+        with c:
+            yield c
 
 
 def init_db(reset=False):
