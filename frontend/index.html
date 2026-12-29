@@ -93,6 +93,11 @@
               <button type="button" id="u-detach" class="ghost small">✕ 不用这段录音（改分析新的一句）</button>
             </p>
           </div>
+          <fieldset id="share-extra" hidden style="border:0;padding:0;margin:8px 0">
+            <legend class="small muted">仅本次分析，额外发给已配置的文本模型（默认不发）</legend>
+            <label class="small check-inline"><input type="checkbox" id="share-pauses"> 可靠停顿时长（无原声）</label>
+            <label class="small check-inline"><input type="checkbox" id="share-memory"> 当前联系人已允许外发的匹配短语、含义与场景</label>
+          </fieldset>
           <div class="actions">
             <button class="primary" id="u-analyze">分析原话 →</button>
             <label class="muted small check-inline"><input type="checkbox" id="fail-toggle"> 演示：模拟服务失败</label>

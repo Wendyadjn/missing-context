@@ -58,21 +58,7 @@ python -m tests.smoke_test                    # 另开终端，在默认语音�
 
 ### 启用本地普通话转写
 
-在安装根目录依赖后，按[语音模块说明](backend/speech/README.md)安装依赖，将 [Vosk 中文模型](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip) 解压到仓库根目录的 `models/vosk-model-small-cn-0.22/`。
-
-- 在 Windows x64 上可用 `python -m pip install -r backend/speech/requirements.txt`。语音模块附带的 Windows 启动器用于本地规则自检。
-- 在本次测试的 Apple Silicon Mac 上，依赖文件中的 Vosk 0.3.45 缺少匹配的安装包。可用以下命令安装实测版本。
-
-```bash
-python -m pip install av==16.0.1 vosk==0.3.44 faster-whisper==1.2.1 praat-parselmouth==0.4.7
-```
-
-在根目录的 `.env` 中单独加入以下两行，按需填写下节的模型配置，再重启上面的 Uvicorn 服务。
-
-```dotenv
-MC_SPEECH=vosk
-MC_VAD=silero
-```
+使用 64 位 Python 3.11/3.12，运行 `python run.py --speech`（或 `start.bat --speech` / `bash start.sh --speech`），沿用团队文字模型配置。只测本地声学和规则可用 `python backend/speech/start_speech.py`。使用 `--speech --check` 自检后退出。不要同时启动两套后端。默认 SenseVoice + Silero + Parselmouth，具体见[运行说明](backend/speech/README.md)。无参数启动仍是手填字幕模式。
 
 上传 `backend/speech/check.wav` 可检查转写。另录“周五下午三点，我尽量发给你”，在“三点”后停约一秒。核对字幕，点击橙色停顿回听，再分析是否保留了具体时间和“尽量”的不确定性。
 
@@ -84,7 +70,14 @@ MC_VAD=silero
 - `MC_LLM_MODEL` 填账号实际可用的模型 ID。
 - `MC_LLM_API_KEY` 填个人密钥，仅保存在本地。
 
-模型接收当前文字和本会话同一联系人最近三条前文，改写时另发用户选择的意思和风格。未选联系人时共用同一组匿名上下文。原始录音、停顿和联系人偏好留在本地。跳过改写不会请求模型。配置不全、请求失败或输出校验失败时接口返回 503。
+模型接收当前文字和本会话同一联系人最近三条前文，改写时另发用户选择的意思和风格。未选联系人时共用同一组匿名上下文。默认不外发停顿或偏好。仅“听懂对方”支持下方单次授权。跳过改写不会请求模型。配置不全、请求失败或输出校验失败时接口返回 503。
+
+#### 本次附加证据（只用于 /analyze 的 understand 模式）
+
+- `share_pauses`、`share_memory` 为独立布尔值，默认 false。已配置文本模型时才显示两个选项，提交后即重置。服务端从本轮取数据，不信任前端提交的停顿、记忆或授权状态。只传有效 Silero 内部间隔编号与毫秒数，最多 8 条；原声、F0、强度和精确位置不发。
+- 仅在联系人明确允许外部文本服务处理后，由运行者在 `.env` 设置 `MC_LLM_MEMORY_CONTACTS=demo-alex`（示例为模拟联系人，多个 ID 以逗号分隔），重启服务。仅保留本地授权、名单许可、单次勾选且命中当前短语的一条记录。只发匹配短语、用法与场景；不附联系人 ID、姓名或完整档案。无勾选、无匹配、撤回后均不发。名单不是法定授权管理或身份验证，演示只用虚构联系人。撤回需同时去掉配置中的 ID，外部模型已收到的内容无法靠本地删除撤回。
+- 响应 `sent_evidence_ids` 为额外发送项，`evidence_ids` 为模型明确引用项；两者与本地 `memory_used` 提示不同。不接受未知/重复引用。当前明确表述优先，不得依据间隔判定情绪。日志与模型文本可能包含用户自己写入的敏感内容，请先脱敏。
+- 测试 `python -m unittest tests.test_joint tests.test_llm` 模拟模型，不产生费用。不要用同一台对外共享的演示服务存储不同用户的真实联系人或私人资料。
 
 `python -m tests.smoke_test` 验证本地规则，`python -m unittest tests.test_llm` 用模拟响应验证模型接口。两者均不消耗额度。
 
@@ -96,7 +89,7 @@ MC_VAD=silero
 
 - **本机一键启动**　Windows 双击 `start.bat`，macOS / Linux 运行 `sh start.sh`（等价于 `python run.py`）。首次会自动建 `.venv`、装依赖、自检后打开浏览器。默认不做自动语音识别；需要真实识别请用上文的语音模块启动方式。
 - **Docker（默认带真实识别）**　`docker build -t missing-context .` 后 `docker run --rm -p 7860:7860 missing-context`。镜像内置 SenseVoiceSmall（CPU INT8，构建时下载约 242 MB 并校验 SHA-256）和 Silero 人声检测。只要轻量版可加 `--build-arg SPEECH_ENGINE=demo`，此时网页会明确标注“演示模式，不做自动识别”。
-- **放到网上给评委试用**　浏览器只在 HTTPS 或 localhost 下允许麦克风。推荐新建 Hugging Face Space（SDK 选 Docker），推送本仓库即可，平台自动提供 HTTPS。Space 要求仓库 README 顶部带配置头（`sdk: docker`、`app_port: 7860`），只在推送到 Space 的那份副本里加，GitHub 上的 README 保持不变。语言模型密钥填在 Space 的 Secrets（`MC_LLM_BASE_URL` / `MC_LLM_MODEL` / `MC_LLM_API_KEY`），不要写进仓库。
+- **展示方式**　优先本机演示，浏览器麦克风需 localhost 或 HTTPS。Docker 为可选路径，初赛无需在本脚本中发布到第三方平台。
 - **部署后自查**　打开 `/health`：`speech_engine` 为 `sensevoice` 且 `speech_ready` 为 `true`，说明服务启动时已用 `check.wav` 真实跑通一次识别；`false` 时 `speech_detail` 给出原因。网页顶部状态栏同步显示。
 
 ### 目录与分工
@@ -137,7 +130,7 @@ tests/smoke_test.py       接口验收
 
 ## 技术方案
 
-1. **语音处理**　PyAV 统一解码。Vosk 返回字幕，Silero 定位人声和停顿，Parselmouth 估计基频和未校准的强度。SenseVoice 与 faster-whisper 已有适配器，正式对照测试待完成。
+1. **语音处理**　PyAV 统一解码。默认 SenseVoice 生成字幕，Silero 定位人声和停顿，Parselmouth 估计基频和未校准的强度。Whisper 与 Vosk 按需安装。
 2. **上下文与记忆**　后端从会话中取前文。理解对方时，按授权联系人和短语查找 SQLite 偏好，在本地显示记忆提示。用户可保存偏好，也可撤回模拟联系人的授权。
 3. **分析与澄清**　语言模型模式下，后端检查结构化输出和更正引文，停顿时间来自语音模块。明确更正可附带复述确认，仍显示为明确。缺少执行信息时，网页支持直接补填。
 

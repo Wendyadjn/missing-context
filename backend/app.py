@@ -4,6 +4,7 @@
 启动：在仓库根目录运行  python -m uvicorn backend.app:app --port 8000
 """
 import logging
+import math
 import os
 import threading
 import time
@@ -14,7 +15,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from backend.ai import analyzer, llm
 from backend.memory import store
@@ -56,7 +57,8 @@ def _warm_speech():
 
 @app.on_event("startup")
 def warm_speech_in_background():
-    threading.Thread(target=_warm_speech, daemon=True).start()
+    if not getattr(app.state, 'speech_prechecked', False):
+        threading.Thread(target=_warm_speech, daemon=True).start()
 
 
 @app.exception_handler(llm.ModelError)
@@ -148,6 +150,8 @@ class AnalyzeReq(BaseModel):
     text: str
     context_text: Optional[str] = None   # 上一句（可选）
     scene: Optional[str] = None
+    share_pauses: StrictBool = False
+    share_memory: StrictBool = False
     simulate_failure: bool = False       # 演示“服务失败”时的界面处理
 
 
@@ -191,6 +195,38 @@ async def transcribe(audio: UploadFile = File(...), session_id: str = Form(...),
     return dict(result, turn_id=turn['turn_id'])
 
 
+def permitted_pauses(turn):
+    sc = turn.get('speech_context') or {}
+    blocked = {'LOW_LEVEL','LOW_CONTRAST','NO_SPEECH_DETECTED','VAD_UNAVAILABLE'}
+    if (not turn.get('has_audio') or not sc.get('pause_available')
+            or blocked.intersection(sc.get('quality_flags') or [])):
+        return []
+    limit = sc.get('duration_s') or 0
+    out = []
+    for p in turn.get('pauses', []):
+        a, b = p.get('start_s'), p.get('end_s')
+        if (type(a) in (int,float) and type(b) in (int,float) and math.isfinite(b)
+                and 0 <= a < b <= limit + .0001 and b-a >= .25-1e-6):
+            out.append(dict(start_s=a, end_s=b))
+    return out
+
+
+def shareable_contacts():
+    # Separate operator grant for the prototype; local read permission alone is not enough.
+    return {s.strip() for s in os.getenv('MC_LLM_MEMORY_CONTACTS','').split(',') if s.strip()}
+
+
+def shared_preference(req, contact_id, hits, text):
+    if not (req.share_memory and hits and contact_id in shareable_contacts()
+            and store.can_read(contact_id)):
+        return None
+    p = hits[0]
+    if req.scene and p['scene'] not in ('全部场景',req.scene): return None
+    phrase = next((v.strip() for v in p['phrase'].split('/') if v.strip() and v.strip().lower() in text.lower()), '')
+    if not phrase or len(phrase)>80 or len(p['meaning'])>200 or len(p['scene'])>60: return None
+    return dict(phrase=phrase,meaning=p['meaning'],scene=p['scene'])
+
+
 @app.post("/analyze")
 def analyze(req: AnalyzeReq):
     if req.simulate_failure:
@@ -205,6 +241,10 @@ def analyze(req: AnalyzeReq):
     session = get_session(req.session_id)
 
     turn = session["turns"].get(req.turn_id) if req.turn_id else None
+    if req.turn_id and not turn:
+        raise HTTPException(409, '这条发言已失效，请重新录音或按纯文字提交')
+    if turn and (turn['mode']!=req.mode or (turn.get('contact_id') != contact_id and (turn.get('contact_id') is not None or turn.get('analysis') is not None))):
+        raise HTTPException(409, '发言与联系人或模式不一致，请另起一句')
     ctx_text = req.context_text.strip() if req.context_text else ""
     created_ctx_id = None
     if ctx_text:
@@ -237,8 +277,12 @@ def analyze(req: AnalyzeReq):
 
     if req.mode == "understand":
         memory = store.lookup(contact["contact_id"], text) if contact else []
-        result = analyzer.understand(text, context, turn["pauses"], turn["turn_id"], memory,
-                                     contact["name"] if contact else None)
+        pauses = permitted_pauses(turn)
+        sc = turn.get('speech_context') or {}
+        share = req.share_pauses and sc.get('status')=='ok' and sc.get('vad_engine')=='silero_v6'
+        result = analyzer.understand(text, context, pauses, turn['turn_id'], memory,
+                                     contact['name'] if contact else None, share_pauses=share,
+                                     preference=shared_preference(req,contact_id,memory,text))
     else:
         result = dict(analyzer.express(text, context))
         self_hits = lookup_self_phrases(text)
@@ -307,7 +351,10 @@ def delete_preference(pref_id: int):
 
 @app.get("/contacts")
 def contacts():
-    return {"items": store.list_contacts()}
+    items=store.list_contacts()
+    for contact in items:
+        contact['external_memory_allowed']=bool(contact['authorized'] and contact['contact_id'] in shareable_contacts())
+    return {'items':items}
 
 
 @app.post("/contacts/{contact_id}/authorization")
@@ -335,7 +382,7 @@ def health():
         "speech_engine": os.getenv("MC_SPEECH", "demo"),
         "speech_ready": SPEECH_STATUS["ready"],     # None = 仍在加载；True = 实测识别成功；False = 不可用
         "speech_detail": SPEECH_STATUS["detail"],
-        "vad_engine": os.getenv("MC_VAD", "energy"),
+        "vad_engine": "silero" if os.getenv("MC_SPEECH") in ("sensevoice", "whisper") else os.getenv("MC_VAD", "energy"),
         "analysis_engine": analysis_engine,
         "active_sessions": len(SESSIONS),
     }

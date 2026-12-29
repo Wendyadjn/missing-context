@@ -196,7 +196,16 @@ $("#detail-mode").addEventListener("change", () => {
   toast(state.expandDetails ? "已设为自动展开判断依据" : "已设为只看简短结论（可按需点开依据）");
 });
 
+function resetSharing() {
+  const item=state.contacts.find(x=>x.contact_id===$("#contact").value);
+  const audio=state.audio[state.uTurn];
+  $("#share-memory").checked=$("#share-pauses").checked=false;
+  $("#share-memory").disabled=!item?.external_memory_allowed;
+  $("#share-pauses").disabled=!audio?.canShare;
+}
 $("#contact").addEventListener("change", () => {
+  detachRecording("已切换联系人，请重新录音或校对文字。");
+  state.eTurn=null;
   if (state.analyzedContact && state.analyzedContact !== $("#contact").value && !$("#u-result .studio-empty")) {
     toast("已切换交流对象，点「分析原话 →」可按新对象重新分析");
   }
@@ -209,6 +218,7 @@ async function loadContacts() {
     `<option value="${esc(c.contact_id)}">${esc(c.name)}（${c.authorized ? "已授权" : "未授权"}）</option>`).join("")
     + `<option value="stranger">陌生人</option>`;
   sel.value = cur;
+  resetSharing();
 }
 const contactName = () => (state.contacts.find(c => c.contact_id === $("#contact").value) || {}).name || "陌生人";
 
@@ -223,12 +233,12 @@ const U_EXAMPLES = {
 $$("[data-u]").forEach(b => b.addEventListener("click", () => {
   const ex = U_EXAMPLES[b.dataset.u];
   $("#u-context").value = ex.ctx; $("#u-text").value = ex.text; $("#contact").value = ex.contact;
-  state.hint = ex.text; state.uTurn = null; state.uText = "";
+  state.hint = ex.text; state.uTurn = null; state.uText = ""; resetSharing();
   $("#audio-box").hidden = true; resetUnderstandResult();
   $("#rec-status").textContent = "已填入样例。也可以按住 ● 把这句话读一遍，体验真实的频谱与停顿检测。";
 }));
 $("#u-text").addEventListener("input", () => {
-  state.hint = "";
+  state.hint = ""; resetSharing();
   // 清空字幕视为要分析新的一句：解除与上一段录音的绑定，避免旧停顿被当成新句子的证据
   if (!$("#u-text").value.trim() && state.uTurn && state.audio[state.uTurn]) {
     detachRecording("字幕已清空：接下来输入的内容会作为新的一句分析，不再绑定刚才的录音。");
@@ -236,7 +246,7 @@ $("#u-text").addEventListener("input", () => {
 });
 
 function detachRecording(msg) {
-  state.uTurn = null; state.uText = "";
+  state.uTurn = null; state.uText = ""; resetSharing();
   $("#audio-box").hidden = true;
   $("#u-download").hidden = true;
   $("#u-timeline").innerHTML = "";
@@ -325,6 +335,8 @@ async function toWav(blob) {   // 浏览器录音（webm）统一转成 16k 单�
 }
 
 async function handleAudio(blob) {
+  detachRecording();
+  const recordedContact = $("#contact").value;
   const st = $("#rec-status");
   st.innerHTML = '<span class="spinner"></span> 正在转写…';
   try {
@@ -341,9 +353,10 @@ async function handleAudio(blob) {
     const form = new FormData();
     form.append("audio", uploadBlob, filename);
     form.append("session_id", state.sessionId);
-    form.append("contact_id", $("#contact").value);
+    form.append("contact_id", recordedContact);
     form.append("hint", state.hint || $("#u-text").value.trim());
     const r = await api("/transcribe", { method: "POST", form, timeout: 25000 });
+    if (recordedContact !== $("#contact").value) return;
     const notesText = (r.notes || []).join(" ");
 
     // 静音、未检测到人声或音频无效时：清空上一轮残留的时间轴与旧 turn，避免新旧录音串台
@@ -362,12 +375,14 @@ async function handleAudio(blob) {
     state.uTurn = r.turn_id;
     state.uText = r.text || "";
     state.audio[r.turn_id] = {
+      canShare: r.status === "ok" && r.vad_engine === "silero_v6" && r.pause_available && r.pauses?.length > 0,
       url: blobUrl,
       duration,
       pauses: r.pauses || [],
       segments: r.segments || [],
       isWav,
     };
+    resetSharing();
     const dl = $("#u-download");
     dl.href = blobUrl;
     dl.download = isWav ? `mc-${r.turn_id}.wav` : filename;
@@ -428,12 +443,18 @@ async function analyzeUnderstand() {
   // 有录音的发言：改字幕视为校对，继续沿用同一条发言（保留声音证据）。
   // 纯文字发言：文字变了就是新的一句，新建发言，不覆盖复盘里的上一句。
   const hasAudio = Boolean(state.uTurn && state.audio[state.uTurn]);
+  const requestContact = $("#contact").value;
+  const extra = !$("#share-extra").hidden;
+  const share_pauses = extra && $("#share-pauses").checked && !$("#share-pauses").disabled;
+  const share_memory = extra && $("#share-memory").checked && !$("#share-memory").disabled;
+  resetSharing();
   const reuseTurn = state.uTurn && (hasAudio || text === state.uText) ? state.uTurn : null;
   try {
     const r = await api("/analyze", { method: "POST", timeout: 20000, body: {
-      mode: "understand", session_id: state.sessionId, turn_id: reuseTurn,
+      mode: "understand", session_id: state.sessionId, turn_id: reuseTurn, share_pauses, share_memory,
       contact_id: $("#contact").value, text, context_text: $("#u-context").value,
       simulate_failure: $("#fail-toggle").checked } });
+    if (requestContact !== $("#contact").value) return;
     state.uTurn = r.turn_id;
     state.uText = text;
     renderUnderstand(r);
@@ -489,6 +510,7 @@ function renderUnderstand(r) {
       </form>
     </div>`;
   html += "</div>";
+  if (r.sent_evidence_ids?.length) html += `<p class="small muted">本轮额外发送：${esc(r.sent_evidence_ids.join('、'))}；模型引用：${esc(r.evidence_ids?.join('、') || '无')}（p 为停顿，m 为记忆）</p>`;
   const box = $("#u-result"); box.innerHTML = html;
 
   const q = r.follow_up;
@@ -851,7 +873,8 @@ async function loadRuntimeStatus() {
       speechLabel = `⚠️ ${h.speech_engine} 未就绪（${h.speech_detail || "请检查模型"}），录音后请手填字幕`;
       el.classList.add("warn");
     }
-    const llmLabel = h.analysis_engine === "llm" ? "语言模型已连接" : "本地规则基线";
+    $("#share-extra").hidden = h.analysis_engine !== "llm";
+    const llmLabel = h.analysis_engine === "llm" ? "语言模型已配置" : "本地规则基线";
     el.textContent = `● 服务在线 · 语音: ${speechLabel} · 语境推理: ${llmLabel}`;
   } catch {
     el.textContent = "";
