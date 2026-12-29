@@ -94,17 +94,20 @@ class AuthReq(BaseModel):
 # ---------------------------------------------------------------- 接口
 @app.post("/transcribe")
 async def transcribe(audio: UploadFile = File(...), session_id: str = Form(...),
-                     hint: str = Form(""), speaker: str = Form("对方")):
+                     hint: str = Form(""), speaker: str = Form("对方"),
+                     contact_id: Optional[str] = Form(None)):
     data = await audio.read(10 * 1024 * 1024 + 1)
     if len(data) > 10 * 1024 * 1024:
         raise HTTPException(413, "音频太大，请上传 10MB 以内的短音频")
+    contact = check_contact(contact_id)
     result = await run_in_threadpool(transcriber.transcribe, data, hint)
     if result['status'] in ('invalid', 'silent', 'no_speech'):
         return dict(result, turn_id=None)
     session = get_session(session_id)
     turn = new_turn(session, speaker, "understand", result["text"])
-    turn.update(segments=result["segments"], pauses=result["pauses"], has_audio=not result["silent"])
-    turn['speech_context'] = {key: result[key] for key in (
+    turn.update(segments=result["segments"], pauses=result["pauses"], has_audio=not result["silent"],
+                contact_id=contact["contact_id"] if contact else None)
+    turn['speech_context'] = {key: result.get(key) for key in (
         'status', 'engine', 'duration_s', 'speech_regions', 'pause_available', 'alignment',
         'acoustic_features', 'quality_flags', 'vad_engine', 'elapsed_ms', 'token_anchors')}
     return dict(result, turn_id=turn['turn_id'])
@@ -218,6 +221,11 @@ def demo_reset():
     store.init_db(reset=True)
     return {"ok": True}
 
+
+# 若存在 prototypes/ 视觉原型目录（如 Studio Live），挂载到 /prototypes 方便同端口直观对比预览
+PROTOTYPES_DIR = os.path.join(ROOT, "prototypes")
+if os.path.isdir(PROTOTYPES_DIR):
+    app.mount("/prototypes", StaticFiles(directory=PROTOTYPES_DIR, html=True), name="prototypes")
 
 # 网页静态文件：放在最后挂载，避免覆盖上面的接口
 app.mount("/", StaticFiles(directory=os.path.join(ROOT, "frontend"), html=True), name="frontend")

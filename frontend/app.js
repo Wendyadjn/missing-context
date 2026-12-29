@@ -97,7 +97,7 @@ $$("[data-u]").forEach(b => b.addEventListener("click", () => {
   $("#audio-box").hidden = true; $("#u-result").innerHTML = "";
   $("#rec-status").textContent = "已填入样例。也可以按住🎙把这句话读一遍，体验真实的停顿检测。";
 }));
-$("#u-text").addEventListener("input", () => { if (!state.uTurn) state.hint = ""; });
+$("#u-text").addEventListener("input", () => { state.hint = ""; });
 
 /* ---------------- 录音 / 上传 ---------------- */
 let recorder = null, chunks = [];
@@ -119,9 +119,13 @@ function stopRec() {
 }
 const rb = $("#rec-btn");
 rb.addEventListener("pointerdown", e => { e.preventDefault(); startRec(); });
-["pointerup", "pointerleave"].forEach(ev => rb.addEventListener(ev, stopRec));
+["pointerup", "pointerleave", "pointercancel"].forEach(ev => rb.addEventListener(ev, stopRec));
 rb.addEventListener("keydown", e => {
-  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); recorder ? stopRec() : startRec(); }
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    if (e.repeat) return; // 防止长按空格/回车触发浏览器连发导致反复开关麦克风
+    recorder ? stopRec() : startRec();
+  }
 });
 $("#upload").addEventListener("change", e => { if (e.target.files[0]) handleAudio(e.target.files[0]); e.target.value = ""; });
 
@@ -148,19 +152,64 @@ async function handleAudio(blob) {
   const st = $("#rec-status");
   st.innerHTML = '<span class="spinner"></span> 正在转写…';
   try {
-    const { wav, duration } = await toWav(blob);
+    let uploadBlob = blob, filename = blob.name || "speech.webm", localDuration = 0;
+    try {
+      const converted = await toWav(blob);
+      uploadBlob = converted.wav;
+      filename = "speech.wav";
+      localDuration = converted.duration;
+    } catch {
+      // 浏览器端无法直接解码的音频容器，回退交给后端解码器处理
+    }
     const form = new FormData();
-    form.append("audio", wav, "speech.wav");
+    form.append("audio", uploadBlob, filename);
     form.append("session_id", state.sessionId);
+    form.append("contact_id", $("#contact").value);
     form.append("hint", state.hint || $("#u-text").value.trim());
-    const r = await api("/transcribe", { method: "POST", form, timeout: 15000 });
+    const r = await api("/transcribe", { method: "POST", form, timeout: 25000 });
+    const notesText = (r.notes || []).join(" ");
+
+    // 静音、未检测到人声或音频无效时：清空上一轮残留的时间轴与旧 turn，避免新旧录音串台
+    if (r.silent || !r.turn_id || ["invalid", "silent", "no_speech"].includes(r.status)) {
+      state.uTurn = null;
+      $("#audio-box").hidden = true;
+      $("#u-timeline").innerHTML = "";
+      $("#u-notes").textContent = "";
+      st.textContent = "😶 " + (notesText || "未检测到清晰人声。") + " 可以再录一次，或直接输入文字。";
+      return;
+    }
+
+    const duration = r.duration_s || localDuration || 0;
     state.uTurn = r.turn_id;
-    state.audio[r.turn_id] = { url: URL.createObjectURL(wav), duration, pauses: r.pauses, segments: r.segments };
-    if (r.silent) { st.textContent = "😶 " + r.notes.join(" ") + " 可以再录一次。"; return; }
-    if (r.text) $("#u-text").value = r.text;
-    else $("#u-text").placeholder = "未生成字幕，请在这里输入刚才说的话";
-    st.textContent = `✅ 录到 ${duration.toFixed(1)} 秒，测到 ${r.pauses.length} 处停顿。字幕不对可以直接改。`;
-    renderTimeline(r.turn_id); $("#u-notes").textContent = " " + r.notes.join(" ");
+    state.audio[r.turn_id] = {
+      url: URL.createObjectURL(uploadBlob),
+      duration,
+      pauses: r.pauses || [],
+      segments: r.segments || [],
+    };
+    $("#u-result").innerHTML = ""; // 新录音尚未分析，清掉上一轮旧解读卡片
+    renderTimeline(r.turn_id);
+    $("#u-notes").textContent = notesText ? " " + notesText : "";
+
+    const pauseSummary = r.pause_available === false
+      ? "当前环境停顿不可测"
+      : `测到 ${(r.pauses || []).length} 处停顿`;
+
+    if (r.text) {
+      $("#u-text").value = r.text;
+      st.textContent = `✅ 录到 ${duration.toFixed(1)} 秒，${pauseSummary}。字幕不对可以直接改。`;
+    } else if (r.status === "asr_failed") {
+      // 真语音识别失败时：若输入框里只是刚才点过的预设样例，先清掉以免旧样例冒充识别结果
+      if (state.hint && $("#u-text").value.trim() === state.hint) $("#u-text").value = "";
+      state.hint = "";
+      $("#u-text").placeholder = "自动识别未成功，请在这里手动输入刚才说的话";
+      const hasDraft = Boolean($("#u-text").value.trim());
+      st.textContent = `⚠️ 录到 ${duration.toFixed(1)} 秒（${pauseSummary}），但自动转写未生成新字幕。${hasDraft ? "请核对或替换下方原有文字" : "请在下方手动输入原话"}后再分析。`;
+      $("#u-text").focus();
+    } else {
+      $("#u-text").placeholder = "未生成字幕，请在这里输入刚才说的话";
+      st.textContent = `✅ 录到 ${duration.toFixed(1)} 秒，${pauseSummary}。请在下方填写或校对原话后再分析。`;
+    }
   } catch (e) {
     st.textContent = "❌ 转写失败：" + e.message + "。你仍然可以直接输入文字。";
   }
@@ -168,13 +217,14 @@ async function handleAudio(blob) {
 
 function renderTimeline(turnId) {
   const a = state.audio[turnId], tl = $("#u-timeline"), D = a.duration || 1;
-  const pct = x => (x / D * 100).toFixed(2) + "%";
+  const pct = x => Math.min(100, Math.max(0, x / D * 100)).toFixed(2) + "%";
+  const segs = a.segments.length ? a.segments : [{ start_s: 0, end_s: D, text: "整段录音（点击回听）" }];
   tl.innerHTML =
-    a.segments.map(s => `<button class="seg" style="left:${pct(s.start_s)};width:${pct(s.end_s - s.start_s)}"
-       title="${esc(s.text || "说话")}" aria-label="回听 ${s.start_s} 到 ${s.end_s} 秒"
+    segs.map(s => `<button class="seg" style="left:${pct(s.start_s)};width:${pct(Math.max(0.02 * D, s.end_s - s.start_s))}"
+       title="${esc(s.text || "说话片段（点击回听）")}" aria-label="回听 ${s.start_s} 到 ${s.end_s} 秒"
        data-s="${s.start_s}" data-e="${s.end_s}"></button>`).join("") +
-    a.pauses.map(p => `<button class="pause" style="left:${pct(p.start_s)};width:${pct(p.end_s - p.start_s)}"
-       title="停顿 ${(p.end_s - p.start_s).toFixed(1)} 秒" aria-label="回听停顿 ${p.start_s} 秒"
+    a.pauses.map(p => `<button class="pause" style="left:${pct(p.start_s)};width:${pct(Math.max(0.015 * D, p.end_s - p.start_s))}"
+       title="停顿 ${(p.end_s - p.start_s).toFixed(1)} 秒（点击回听）" aria-label="回听停顿 ${p.start_s} 秒"
        data-s="${p.start_s}" data-e="${p.end_s}"></button>`).join("");
   $$("button", tl).forEach(b => b.addEventListener("click", () => playRange(turnId, +b.dataset.s, +b.dataset.e)));
   $("#audio-box").hidden = false;
@@ -187,7 +237,7 @@ async function analyzeUnderstand() {
   if (!text) return toast("先输入或录一句话");
   box.innerHTML = '<div class="card"><span class="spinner"></span> 正在分析…</div>';
   try {
-    const r = await api("/analyze", { method: "POST", body: {
+    const r = await api("/analyze", { method: "POST", timeout: 20000, body: {
       mode: "understand", session_id: state.sessionId, turn_id: state.uTurn,
       contact_id: $("#contact").value, text, context_text: $("#u-context").value,
       simulate_failure: $("#fail-toggle").checked } });
@@ -267,7 +317,7 @@ async function checkExpress() {
   if (!text) return toast("先写一句草稿");
   box.innerHTML = '<div class="card"><span class="spinner"></span> 正在检查…</div>';
   try {
-    const r = await api("/analyze", { method: "POST", body: {
+    const r = await api("/analyze", { method: "POST", timeout: 20000, body: {
       mode: "express", session_id: state.sessionId, contact_id: $("#contact").value,
       text, context_text: $("#e-context").value, simulate_failure: $("#fail-toggle").checked } });
     state.eTurn = r.turn_id;
@@ -292,7 +342,7 @@ async function checkExpress() {
 
 async function doRewrite(meaning) {
   try {
-    const r = await api("/rewrite", { method: "POST", body: {
+    const r = await api("/rewrite", { method: "POST", timeout: 20000, body: {
       session_id: state.sessionId, turn_id: state.eTurn, meaning, style: $("#style").value } });
     renderDraft(r.original, r.suggested_text, meaning ? `已按「${meaning}」改写（风格：${$("#style").selectedOptions[0].text}）` : "已跳过，保留原文");
   } catch (e) { toast("改写失败：" + e.message + "，原文已保留"); }
