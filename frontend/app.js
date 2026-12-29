@@ -380,9 +380,13 @@ async function handleAudio(blob) {
       ? "当前环境停顿不可测"
       : `测到 ${(r.pauses || []).length} 处停顿`;
 
-    if (r.text) {
+    if (r.status === "demo") {
+      // 演示模式没有做语音识别：绝不把输入框/样例里的文字说成“识别结果”
+      st.textContent = `ℹ️ 演示模式：录到 ${duration.toFixed(1)} 秒，${pauseSummary}。当前服务没有开启自动语音识别，下方文字不是识别结果，请按你刚才说的内容核对或填写。`;
+      if (!$("#u-text").value.trim()) $("#u-text").focus();
+    } else if (r.text) {
       $("#u-text").value = r.text;
-      st.textContent = `✅ 录到 ${duration.toFixed(1)} 秒，${pauseSummary}。字幕不对可以直接改。`;
+      st.textContent = `✅ 已自动识别（${r.engine || "本地模型"}）：录到 ${duration.toFixed(1)} 秒，${pauseSummary}。字幕不对可以直接改。`;
     } else if (r.status === "asr_failed") {
       // 真语音识别失败时：若输入框里只是刚才点过的预设样例，先清掉以免旧样例冒充识别结果
       if (state.hint && $("#u-text").value.trim() === state.hint) $("#u-text").value = "";
@@ -837,9 +841,16 @@ async function loadRuntimeStatus() {
       return;
     }
     el.classList.remove("warn");
-    const speechLabel = h.speech_engine === "demo"
-      ? "本地停顿测量 (demo)"
-      : `${h.speech_engine} (${h.vad_engine})`;
+    let speechLabel;
+    if (h.speech_engine === "demo") speechLabel = "演示模式·不做自动识别（只测停顿）";
+    else if (h.speech_ready === true) speechLabel = `${h.speech_engine} 自动识别已就绪`;
+    else if (h.speech_ready === null || h.speech_ready === undefined) {
+      speechLabel = `${h.speech_engine} 正在加载…`;
+      setTimeout(loadRuntimeStatus, 3000);
+    } else {
+      speechLabel = `⚠️ ${h.speech_engine} 未就绪（${h.speech_detail || "请检查模型"}），录音后请手填字幕`;
+      el.classList.add("warn");
+    }
     const llmLabel = h.analysis_engine === "llm" ? "语言模型已连接" : "本地规则基线";
     el.textContent = `● 服务在线 · 语音: ${speechLabel} · 语境推理: ${llmLabel}`;
   } catch {

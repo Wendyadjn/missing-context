@@ -92,6 +92,13 @@ MC_VAD=silero
 
 每条显示预期、实际追问和供人工核对的输出。批次小结分别统计漏问、多问、接口失败（含输出校验失败）和分类偏差。单条失败后继续跑剩余样例。有自动判分偏差时退出码为 1，配置不完整时为 2。追问是否问到重点、改写是否保留原意需要人工核对。
 
+### 一键启动与公开部署
+
+- **本机一键启动**　Windows 双击 `start.bat`，macOS / Linux 运行 `sh start.sh`（等价于 `python run.py`）。首次会自动建 `.venv`、装依赖、自检后打开浏览器。默认不做自动语音识别；需要真实识别请用上文的语音模块启动方式。
+- **Docker（默认带真实识别）**　`docker build -t missing-context .` 后 `docker run --rm -p 7860:7860 missing-context`。镜像内置 SenseVoiceSmall（CPU INT8，构建时下载约 242 MB 并校验 SHA-256）和 Silero 人声检测。只要轻量版可加 `--build-arg SPEECH_ENGINE=demo`，此时网页会明确标注“演示模式，不做自动识别”。
+- **放到网上给评委试用**　浏览器只在 HTTPS 或 localhost 下允许麦克风。推荐新建 Hugging Face Space（SDK 选 Docker），推送本仓库即可，平台自动提供 HTTPS。Space 要求仓库 README 顶部带配置头（`sdk: docker`、`app_port: 7860`），只在推送到 Space 的那份副本里加，GitHub 上的 README 保持不变。语言模型密钥填在 Space 的 Secrets（`MC_LLM_BASE_URL` / `MC_LLM_MODEL` / `MC_LLM_API_KEY`），不要写进仓库。
+- **部署后自查**　打开 `/health`：`speech_engine` 为 `sensevoice` 且 `speech_ready` 为 `true`，说明服务启动时已用 `check.wav` 真实跑通一次识别；`false` 时 `speech_detail` 给出原因。网页顶部状态栏同步显示。
+
 ### 目录与分工
 
 ```

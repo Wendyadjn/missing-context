@@ -5,6 +5,7 @@
 """
 import logging
 import os
+import threading
 import time
 from collections import OrderedDict
 from typing import List, Optional
@@ -32,6 +33,30 @@ if int(os.getenv("WEB_CONCURRENCY", "1") or "1") > 1:
     logging.getLogger("uvicorn.error").warning(
         "Missing Context 会话保存在单进程内存中，部署时请固定 --workers 1（WEB_CONCURRENCY=1），否则跨进程会丢失发言上下文。"
     )
+
+
+# 语音识别就绪状态：启动时在后台用 check.wav 真跑一次识别，既预热模型（避免第一位用户等很久），
+# 也让 /health 如实报告“识别是否真的可用”，而不是只报配置名。
+SPEECH_STATUS = {"ready": None, "detail": ""}
+
+
+def _warm_speech():
+    if os.getenv("MC_SPEECH", "demo") == "demo":
+        SPEECH_STATUS.update(ready=False, detail="demo：未启用自动识别")
+        return
+    try:
+        with open(os.path.join(ROOT, "backend", "speech", "check.wav"), "rb") as f:
+            r = transcriber.transcribe(f.read())
+        ok = r.get("status") == "ok" and bool(r.get("text"))
+        SPEECH_STATUS.update(ready=ok, detail=r.get("text") if ok else ",".join(r.get("quality_flags") or []))
+    except Exception as e:  # 预热失败不影响服务启动，只如实上报
+        SPEECH_STATUS.update(ready=False, detail=type(e).__name__)
+    logging.getLogger("uvicorn.error").info("Missing Context 语音识别预热：%s", SPEECH_STATUS)
+
+
+@app.on_event("startup")
+def warm_speech_in_background():
+    threading.Thread(target=_warm_speech, daemon=True).start()
 
 
 @app.exception_handler(llm.ModelError)
@@ -308,6 +333,8 @@ def health():
     return {
         "status": "ok",
         "speech_engine": os.getenv("MC_SPEECH", "demo"),
+        "speech_ready": SPEECH_STATUS["ready"],     # None = 仍在加载；True = 实测识别成功；False = 不可用
+        "speech_detail": SPEECH_STATUS["detail"],
         "vad_engine": os.getenv("MC_VAD", "energy"),
         "analysis_engine": analysis_engine,
         "active_sessions": len(SESSIONS),
