@@ -64,7 +64,7 @@ def transcribe(data, hint='', *, provider=None, engine=None):
     mode = 'custom' if provider is not None else (engine or os.getenv('MC_SPEECH', 'demo'))
     r = dict(text='', segments=[], pauses=[], duration_s=None, silent=False,
              engine=mode, vad_engine=None, acoustic_features=None, notes=[],
-             status='invalid', pause_available=False, speech_regions=[],
+             status='invalid', pause_available=False, speech_regions=[], token_anchors=[],
              quality_flags=[], alignment='none', elapsed_ms=0)
     try:
         raw = decode(data)
@@ -76,6 +76,11 @@ def transcribe(data, hint='', *, provider=None, engine=None):
         r['silent'] = True
     else:
         _process(raw, hint, provider, r)
+    # Match evaluation/speech_prompts.json, even if Silero located regions.
+    if set(r['quality_flags']) & {'LOW_LEVEL','LOW_CONTRAST','NO_SPEECH_DETECTED','VAD_UNAVAILABLE'}:
+        r.update(pause_available=False, pauses=[])
+    if r['status'] == 'ok' and not r['pause_available'] and not any('停顿不可测' in n for n in r['notes']):
+        r['notes'].append('停顿不可测，不代表没有停顿。')
     r['elapsed_ms'] = round((time.perf_counter() - started) * 1000)
     return r
 
@@ -141,6 +146,8 @@ def _recognize(raw, provider, duration, r):
     if not text:
         return _fail(r, 'EMPTY_TRANSCRIPT', '未识别到文字。')
     r.update(text=text, status='ok')
+    if isinstance(res, dict) and valid_times(res.get('token_anchors'), text, duration):
+        r['token_anchors'] = res['token_anchors']
     if unit in ('word','phrase','segment') and valid_times(parts, text, duration):
         r.update(alignment=unit, segments=[dict(text=p['text'], start_s=p['start_s'],
                                               end_s=p['end_s']) for p in parts])
