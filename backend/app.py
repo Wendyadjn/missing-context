@@ -11,6 +11,7 @@ from typing import List, Optional
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from backend.ai import analyzer, llm
@@ -94,14 +95,19 @@ class AuthReq(BaseModel):
 @app.post("/transcribe")
 async def transcribe(audio: UploadFile = File(...), session_id: str = Form(...),
                      hint: str = Form(""), speaker: str = Form("对方")):
-    data = await audio.read()
+    data = await audio.read(10 * 1024 * 1024 + 1)
     if len(data) > 10 * 1024 * 1024:
         raise HTTPException(413, "音频太大，请上传 10MB 以内的短音频")
-    result = transcriber.transcribe(data, hint)
+    result = await run_in_threadpool(transcriber.transcribe, data, hint)
+    if result['status'] in ('invalid', 'silent', 'no_speech'):
+        return dict(result, turn_id=None)
     session = get_session(session_id)
     turn = new_turn(session, speaker, "understand", result["text"])
     turn.update(segments=result["segments"], pauses=result["pauses"], has_audio=not result["silent"])
-    return dict(result, turn_id=turn["turn_id"])
+    turn['speech_context'] = {key: result[key] for key in (
+        'status', 'engine', 'duration_s', 'speech_regions', 'pause_available', 'alignment',
+        'acoustic_features', 'quality_flags', 'vad_engine', 'elapsed_ms', 'token_anchors')}
+    return dict(result, turn_id=turn['turn_id'])
 
 
 @app.post("/analyze")
@@ -128,6 +134,10 @@ def analyze(req: AnalyzeReq):
                 session["turns"].move_to_end(turn["turn_id"])
     if turn is None:
         turn = new_turn(session, "对方" if req.mode == "understand" else "我", req.mode)
+    if 'speech_context' in turn and turn['text'] != text:
+        turn['speech_context'].update(alignment='none', token_anchors=[])
+        for part in turn['segments']:
+            part['text'] = ''
     turn["text"] = text          # 用户校对过的字幕/草稿
     turn.update(mode=req.mode, contact_id=contact_id, analysis=None, final_text=None)
 
