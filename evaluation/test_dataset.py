@@ -100,6 +100,21 @@ class DatasetIntegrityTests(unittest.TestCase):
         self.assertEqual(len(asr_ids), len(set(asr_ids)))
         self.assertEqual(len(pros_ids), len(set(pros_ids)))
 
+    def test_relative_pitch_policy(self):
+        sp = load("speech_prompts.json")
+        guardrail = sp["expected_speech_fields"]["interpretation_guardrail"]
+        self.assertIn("严禁把 f0_hz 或 intensity_median_db 的绝对值", guardrail)
+        self.assertIn("relative_pitch", guardrail)
+
+        policy = sp["relative_pitch"]
+        self.assertGreaterEqual(policy["min_baseline_utterances"], 5)
+        self.assertLess(0, policy["threshold_st"])
+        # 丢弃上限须低于一个八度（12 半音），否则拦不住倍频误差
+        self.assertLess(policy["threshold_st"], policy["discard_above_st"])
+        self.assertLess(policy["discard_above_st"], 12)
+        for key in ("formula", "baseline", "valid_when", "decision", "allowed_use", "forbidden_use", "model_instruction"):
+            self.assertTrue(policy[key], key)
+
     def test_offline_runner_end_to_end(self):
         report = run_eval.run_all(engine="rules", suite="all", split="all")
         self.assertEqual(report["engine"], "rules")

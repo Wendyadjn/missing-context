@@ -7,7 +7,27 @@
     "acoustic_features": "Parselmouth 测得的 speech_duration_s、f0_hz (p10/median/p90)、intensity_median_db（未校准）",
     "quality_flags": "音频质量告警标记列表，如 LOW_LEVEL、LOW_CONTRAST、NO_SPEECH_DETECTED、INSUFFICIENT_VOICING、VAD_UNAVAILABLE、PROSODY_UNAVAILABLE",
     "elapsed_ms": "单条音频转写与声学分析总耗时（毫秒），用于对比 Vosk / SenseVoice / faster-whisper",
-    "interpretation_guardrail": "不同说话人基频差异大且强度未校准，严禁把 f0_hz 或 intensity_median_db 的绝对值当作情绪、态度或生气程度的依据；仅将客观停顿作为待确认线索。"
+    "interpretation_guardrail": "不同说话人基频差异大且强度未校准，严禁把 f0_hz 或 intensity_median_db 的绝对值当作情绪、态度或生气程度的依据，也不得跨说话人比较。音高只看相对值：按 relative_pitch 与同一说话人自己的基线比较，满足条件时与客观停顿同级，只作为可回听的待确认线索，不得推断情绪，也不得推翻明确表述。"
+  },
+  "relative_pitch": {
+    "status": "规则约定，尚未接入 /analyze；参数为合成语音得到的初始值，需用真人录音校准",
+    "formula": "delta_st = 12 * log2(本句 f0_hz.median / 基线)，单位为半音；正值表示比平时高，负值表示比平时低",
+    "baseline": "同一会话、同一说话人、同一录音设备下，本句之前有效录音的 f0_hz.median 的中位数；更换联系人、设备或会话后重新累计。无法确认是同一人时（如陌生人）不计算。基线只留在当前会话，不写入联系人档案",
+    "min_baseline_utterances": 5,
+    "threshold_st": 3,
+    "discard_above_st": 10,
+    "valid_when": "status 为 ok、f0_hz 不为 null，且 quality_flags 不含 LOW_LEVEL、LOW_CONTRAST、NO_SPEECH_DETECTED、INSUFFICIENT_VOICING、VAD_UNAVAILABLE、PROSODY_UNAVAILABLE；基线中的每一句也须满足",
+    "decision": "基线不足或录音无效时视为不可测，不显示也不发送；|delta_st| 小于 threshold_st 时不提示；大于等于 discard_above_st 时接近一个八度，按疑似倍频误差丢弃；其余情况提示为待确认线索",
+    "allowed_use": "文字本身已有歧义时，提醒用户这句的音高和对方前几句相比明显偏高或偏低，可以回听或向对方确认",
+    "forbidden_use": [
+      "推断情绪、态度、诚意或生气程度",
+      "把明确表述改判为有歧义，或推翻数字更正",
+      "跨说话人比较，或把偏高、偏低本身当成异常",
+      "用句内 p10–p90 幅度判断激动或平淡：普通话声调本身就会造成较大起伏",
+      "仅凭句中位音高判断是不是疑问句",
+      "用音量的相对变化作线索：强度未校准，受麦克风距离影响"
+    ],
+    "model_instruction": "relative_pitch 是本句音高与同一说话人前几句相比的差值，单位为半音，只是背景线索。先只根据 text 和 context 定出 kind，它不得改变 kind。仅当 kind 为 tentative、indirect 或 incomplete 时，可在 why 里提醒用户：这句的音高比对方前几句明显偏高或偏低，可以回听确认。不得据此推断情绪、态度或原因，不写具体数值。没有提供该字段表示不可测或差异不大，不要自行猜测。"
   },
   "asr_benchmark": [
     {
